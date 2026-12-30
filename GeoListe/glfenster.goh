@@ -1,0 +1,409 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glfenster.goh  -  Dialoge fuellen und auslesen
+ *
+ *  Die Objekte stehen in gldialog.goh. Muster: XxxOpen() fuellt die Felder
+ *  und oeffnet das Fenster, XxxApply() liest sie aus und aendert die Liste.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DialogCode")
+
+/* Fenster zeigen bzw. schliessen */
+static void
+ShowDialog(optr dlg)
+{
+    @send dlg::MSG_GEN_INTERACTION_INITIATE();
+}
+static void
+HideDialog(optr dlg)
+{
+    @send dlg::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+}
+
+/* Alle Dialoge schliessen, wenn das Dokument geschlossen wird, damit
+ * keiner auf eine Liste zeigt, die es nicht mehr gibt. */
+static void
+CloseDialogs(void)
+{
+    HideDialog(@LTemplDialog);
+    HideDialog(@LSetupDialog);
+    HideDialog(@LColsDialog);
+    HideDialog(@LFillDialog);
+    HideDialog(@LFindDialog);
+}
+
+/* Textfeld setzen und auslesen. Die Laenge begrenzt schon das Feld
+ * (GTXI_maxLength). */
+static void
+SetText(optr o, const char *s)
+{
+    @call o::MSG_VIS_TEXT_REPLACE_ALL_PTR(s, 0);
+}
+static void
+GetText(optr o, char *d, word max)
+{
+    if (@call o::MSG_VIS_TEXT_GET_TEXT_SIZE() < max) {
+        @call o::MSG_VIS_TEXT_GET_ALL_PTR(d);
+    }
+}
+
+/* Zahlenfeld, Auswahl und Kaestchen setzen und auslesen */
+static void
+SetNum(optr o, word n)
+{
+    @call o::MSG_GEN_VALUE_SET_INTEGER_VALUE(n, FALSE);
+}
+static word
+GetNum(optr o)
+{
+    return IntegerOf(@call o::MSG_GEN_VALUE_GET_VALUE());
+}
+static void
+SetItem(optr o, word id)
+{
+    @call o::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(id, FALSE);
+}
+static word
+GetItem(optr o)
+{
+    return @call o::MSG_GEN_ITEM_GROUP_GET_SELECTION();
+}
+
+/* Liste mit n Zeilen neu aufbauen und eine Zeile waehlen. Danach fragt sie
+ * jede sichtbare Zeile mit ihrer queryMsg ab. */
+static void
+SetList(optr o, word n, word sel)
+{
+    @call o::MSG_GEN_DYNAMIC_LIST_INITIALIZE(n);
+    if (sel < n) SetItem(o, sel);
+}
+
+/* ---------- Vorlage ---------- */
+
+static void
+TemplOpen(void)
+{
+    if (!sFile) return;
+    Commit();
+    SetList(@LTeList, NUM_TEMPL, 0);
+    ShowDialog(@LTemplDialog);
+}
+
+/* Zeile der Liste: Name der Vorlage */
+static void
+TemplQuery(optr list, word item)
+{
+    static char t[32];
+
+    if (item >= NUM_TEMPL) return;
+    t[0] = 0;
+    AddField(t, STR(@StrVorlagen), item);
+    @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, t);
+}
+
+/* Vorlage uebernehmen. Gefragt wird nur, wenn schon etwas in der Liste
+ * steht; "Rueckgaengig" bringt sie in jedem Fall zurueck. */
+static void
+TemplApply(void)
+{
+    static LList l;
+    static LRow  r;
+    word n = GetItem(@LTeList), i;
+
+    if (!sFile || n >= NUM_TEMPL) return;
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        if (RowEmpty(&r)) continue;
+        if (!Ask(STR(@StrFrageVorlage))) return;
+        break;
+    }
+    RememberAll();
+    MakeFromTemplate(sFile, n, &l);
+    HugeArrayDestroy(sFile, sL.rows);
+    sL = l;
+    SaveHead();
+    sNum = (word) HugeArrayGetCount(sFile, sL.rows);
+    sRow = 0;
+    sCol = sEnterCol = FirstCol();
+    Refresh();
+    @send LView::MSG_META_GRAB_FOCUS_EXCL();
+}
+
+/* ---------- Liste einrichten ---------- */
+
+static void
+SetupOpen(void)
+{
+    if (!sFile) return;
+    Commit();
+    SetText(@LSeTitle, sL.title);
+    SetText(@LSeNote, sL.note);
+    SetItem(@LSeColor, sL.color);
+    SetItem(@LSeSize, sL.size);
+    SetItem(@LSePaper, (sL.flags & LF_LAND) != 0);
+    @call LSeFlags::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(sL.flags & ~LF_LAND, 0);
+    ShowDialog(@LSetupDialog);
+}
+
+static void
+SetupApply(void)
+{
+    if (!sFile) return;
+    RememberAll();
+    GetText(@LSeTitle, sL.title, TITLE_LEN);
+    GetText(@LSeNote, sL.note, NOTE_LEN);
+    sL.color = GetItem(@LSeColor);
+    if (sL.color >= NUM_COLORS) sL.color = 0;
+    sL.size = GetItem(@LSeSize);
+    if (sL.size > 2) sL.size = 0;
+    sL.flags = @call LSeFlags::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    if (GetItem(@LSePaper) == 1) sL.flags |= LF_LAND;
+    SaveHead();
+    Refresh();
+    if ((sL.flags & LF_REMIND) && DueCol() == NONE) Tell(STR(@StrKeinDatum));
+}
+
+/* ---------- Spalten ---------- */
+
+/* Zeile der Liste: "Name (Art)" */
+static void
+ColsQuery(optr list, word item)
+{
+    static char t[NAME_LEN + 30];
+
+    if (item >= sL.nCols) return;
+    strcpy(t, sL.col[item].name);
+    strcat(t, " (");
+    AddField(t, STR(@StrArten), sL.col[item].type);
+    strcat(t, ")");
+    @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, t);
+}
+
+/* Felder mit der Spalte sDlgCol fuellen */
+static void
+ColsFields(void)
+{
+    LColumn *c = &sL.col[sDlgCol];
+
+    SetText(@LCoName, c->name);
+    SetItem(@LCoType, c->type);
+    SetNum(@LCoWidth, c->width);
+    Enable(@LCoLeft, sDlgCol > 0);
+    Enable(@LCoRight, sDlgCol + 1 < sL.nCols);
+    Enable(@LCoDelete, sL.nCols > 1);
+    Enable(@LCoNew, sL.nCols < MAX_COLS);
+}
+
+static void
+ColsOpen(void)
+{
+    if (!sFile) return;
+    Commit();
+    sDlgCol = sCol;
+    SetList(@LCoList, sL.nCols, sDlgCol);
+    ColsFields();
+    ShowDialog(@LColsDialog);
+}
+
+/***********************************************************************
+ *              ColsStore
+ ***********************************************************************
+ * ZWECK:       Felder des Dialogs in die Spalte sDlgCol uebernehmen, wenn
+ *              sich etwas geaendert hat. Wechselt die Art, werden die
+ *              vorhandenen Texte passend umgeschrieben.
+ ***********************************************************************/
+static void
+ColsStore(void)
+{
+    static LRow r;
+    LColumn *c, n;
+    word i;
+
+    if (!sFile || sDlgCol >= sL.nCols) return;
+    c = &sL.col[sDlgCol];
+    n = *c;
+    GetText(@LCoName, n.name, NAME_LEN);
+    n.type = (byte) GetItem(@LCoType);
+    if (n.type >= NUM_TYPES) n.type = c->type;
+    n.width = (byte) GetNum(@LCoWidth);
+    if (!strcmp(n.name, c->name) && n.type == c->type && n.width == c->width) return;
+    RememberAll();
+    /* Laufende Nummer und "Zum Ausfuellen" zeigen keinen Text; er bleibt
+     * aber erhalten, falls man die Art wieder zuruecknimmt. */
+    if (n.type != c->type && n.type != T_COUNT && n.type != T_SIGN) {
+        for (i = 0; i < sNum; i++) {
+            GetRow(i, &r);
+            if (!r.cell[sDlgCol][0]) continue;
+            Normalize(r.cell[sDlgCol], n.type);
+            PutRow(i, &r);
+        }
+    }
+    *c = n;
+    SaveHead();
+    Refresh();
+    ColsQuery(@LCoList, sDlgCol);
+}
+
+/* andere Spalte gewaehlt: Aenderungen an der bisherigen nicht verlieren */
+static void
+ColsSelect(word item)
+{
+    if (!sFile || item >= sL.nCols) return;
+    ColsStore();
+    sDlgCol = item;
+    ColsFields();
+}
+
+/* nach Aenderungen an der Reihenfolge: speichern, zeigen */
+static void
+ColsChanged(void)
+{
+    SaveHead();
+    sCol = sEnterCol = sDlgCol;
+    if (!CanEdit(sEnterCol)) sEnterCol = FirstCol();
+    Refresh();
+    SetList(@LCoList, sL.nCols, sDlgCol);
+    ColsFields();
+}
+
+/* neue Spalte rechts neben der gewaehlten */
+static void
+ColsNew(void)
+{
+    static LRow r;
+    word i, at;
+
+    if (!sFile) return;
+    ColsStore();
+    if (sL.nCols >= MAX_COLS) {
+        Tell(STR(@StrSpaltenVoll));
+        return;
+    }
+    RememberAll();
+    at = sDlgCol + 1;
+    memmove(&sL.col[at + 1], &sL.col[at], (sL.nCols - at) * sizeof(LColumn));
+    memset(&sL.col[at], 0, sizeof(LColumn));
+    strcpy(sL.col[at].name, STR(@StrNeueSpalte));
+    sL.col[at].width = 20;
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        memmove(r.cell[at + 1], r.cell[at], (sL.nCols - at) * CELL_LEN);
+        memset(r.cell[at], 0, CELL_LEN);
+        PutRow(i, &r);
+    }
+    sL.nCols++;
+    sDlgCol = at;
+    ColsChanged();
+    @send LCoName::MSG_META_GRAB_FOCUS_EXCL();
+    @send LCoName::MSG_VIS_TEXT_SELECT_ALL();
+}
+
+static void
+ColsDelete(void)
+{
+    static LRow r;
+    word i, at = sDlgCol, rest;
+
+    if (!sFile || sL.nCols < 2) return;
+    for (i = 0; i < sNum; i++) {                /* leere Spalte: nicht fragen */
+        GetRow(i, &r);
+        if (!r.cell[at][0]) continue;
+        if (!Ask(STR(@StrFrageSpalte))) return;
+        break;
+    }
+    RememberAll();
+    rest = sL.nCols - at - 1;
+    memmove(&sL.col[at], &sL.col[at + 1], rest * sizeof(LColumn));
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        memmove(r.cell[at], r.cell[at + 1], rest * CELL_LEN);
+        memset(r.cell[at + rest], 0, CELL_LEN);
+        PutRow(i, &r);
+    }
+    sL.nCols--;
+    if (sDlgCol >= sL.nCols) sDlgCol = sL.nCols - 1;
+    ColsChanged();
+}
+
+/* Spalte mit der linken (-1) oder rechten (1) tauschen */
+static void
+ColsMove(sword dir)
+{
+    static LRow r;
+    static char t[CELL_LEN];
+    LColumn c;
+    word i, a = sDlgCol, b = sDlgCol + dir;
+
+    if (!sFile) return;
+    ColsStore();
+    if (b >= sL.nCols) return;                  /* auch links vom Rand */
+    RememberAll();
+    c = sL.col[a];
+    sL.col[a] = sL.col[b];
+    sL.col[b] = c;
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        memcpy(t, r.cell[a], CELL_LEN);
+        memcpy(r.cell[a], r.cell[b], CELL_LEN);
+        memcpy(r.cell[b], t, CELL_LEN);
+        PutRow(i, &r);
+    }
+    sDlgCol = b;
+    ColsChanged();
+}
+
+/* ---------- Reihe ausfuellen ---------- */
+
+static void
+FillOpen(void)
+{
+    static LRow r;
+    byte type;
+
+    if (!sFile) return;
+    Commit();
+    GetRow(sRow, &r);
+    type = sL.col[sCol].type;
+    if (sRow >= sNum || !CanEdit(sCol) || type == T_CHECK || !r.cell[sCol][0]) {
+        Tell(STR(@StrReiheLeer));
+        return;
+    }
+    SetNum(@LFiStep, type == T_TIME ? 60 : 1);
+    ShowDialog(@LFillDialog);
+    @send LFiCount::MSG_META_GRAB_FOCUS_EXCL();
+}
+
+static void
+FillApply(void)
+{
+    if (!sFile || sRow >= sNum || !CanEdit(sCol)) return;
+    FillRows(GetNum(@LFiCount), GetNum(@LFiStep));
+}
+
+/* ---------- Suchen ---------- */
+
+static void
+FindOpen(void)
+{
+    if (!sFile) return;
+    Commit();
+    ShowDialog(@LFindDialog);
+    @send LFdText::MSG_META_GRAB_FOCUS_EXCL();
+    @send LFdText::MSG_VIS_TEXT_SELECT_ALL();
+}
+
+static void
+FindNext(void)
+{
+    static char t[CELL_LEN];
+
+    if (!sFile) return;
+    Commit();
+    t[0] = 0;
+    GetText(@LFdText, t, CELL_LEN);
+    FindText(t);
+}
+
+#pragma code_seg()

@@ -1,0 +1,273 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glmenue.goh  -  Menues und Druckdialog
+ *
+ *  Hinweis zu den Kuerzeln: goc zaehlt einen Oktalcode (\237) als vier
+ *  Zeichen und wuerde dahinter den falschen Buchstaben unterstreichen.
+ *  Menuepunkte bekommen darum nur Kuerzel, die vor dem ersten Umlaut
+ *  stehen.
+ *
+ ***********************************************************************/
+
+@start MenuUI;
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass LFileMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LDocControl, @LExport, @LPrintControl, @LInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+/* Dokumentsteuerung: Neu, Oeffnen, Speichern, eigene Vorlagen, Startdialog.
+ * Es ist immer nur eine Liste offen. */
+@object GenDocumentControlClass LDocControl = {
+    GDCI_documentToken = { DOC_TOKEN, MANUF_ID };
+    GDCI_noNameText = "Keine Liste";
+    GDCI_templateDir = "GeoListe";
+    GDCI_features = @default | GDCF_SUPPORTS_USER_SETTABLE_DEFAULT_DOCUMENT;
+    GDCI_documentGroup = LDocGroup;
+    GDCI_enableDisableList = LEnableList;
+}
+/* nur bedienbar, solange eine Liste offen ist */
+@chunk optr LEnableList[] = {
+    @LView, @LHeadView, @LPrintControl, @LExport, @LEditMenu, @LRowMenu,
+    @LListMenu, @LToolbar
+};
+
+@object GenTriggerClass LExport = {
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'C', "Als CSV-Datei ausgeben";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_EXPORT;
+}
+
+/* Drucken: Das PrintControl zeigt seinen Dialog selbst, ergaenzt um die
+ * Auswahl aus LPrintOpts. Danach bekommt der Prozess die Nachricht
+ * MSG_PRINT_START_PRINTING und meldet dort hoch oder quer. */
+@object PrintControlClass LPrintControl = {
+    PCI_attrs = @default & ~(PCA_TEXT_MODE | PCA_PAGE_CONTROLS);
+    PCI_output = process;
+    PCI_docNameOutput = process;
+    PCI_docSizeInfo = { PAGE_S, PAGE_L, PT_PAPER,
+                        { PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN } };
+    ATTR_GEN_INTERACTION_GROUP_TYPE = GIGT_PRINT_GROUP;
+    ATTR_GEN_CONTROL_PROHIBIT_UI = PRINTCF_FAX_TRIGGER;
+    ATTR_PRINT_CONTROL_APP_UI = @LPrintOpts;
+}
+
+@object GenTriggerClass LInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber GeoListe";
+    GTI_destination = @LAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* ---------- Bearbeiten ---------- */
+
+@object GenInteractionClass LEditMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'B', "Bearbeiten";
+    GI_comp = @LEUndo, @LEClipGroup, @LEFindGroup;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass LEUndo = {
+    GI_visMoniker = 'R', "R\237ckg\212ngig";
+    GI_kbdAccelerator = control 'z';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_UNDO;
+}
+@object GenInteractionClass LEClipGroup = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LECut, @LECopy, @LEPaste, @LEClear, @LECopyAll;
+}
+@object GenTriggerClass LECut = {
+    GI_visMoniker = 'a', "Feld ausschneiden";
+    GI_kbdAccelerator = control 'x';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_CUT;
+}
+@object GenTriggerClass LECopy = {
+    GI_visMoniker = 'k', "Feld kopieren";
+    GI_kbdAccelerator = control 'c';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COPY;
+}
+@object GenTriggerClass LEPaste = {
+    GI_visMoniker = 'E', "Einf\237gen";
+    GI_kbdAccelerator = control 'v';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_PASTE;
+}
+@object GenTriggerClass LEClear = {
+    GI_visMoniker = 'l', "Feld leeren";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_CLEAR;
+}
+@object GenTriggerClass LECopyAll = {
+    GI_visMoniker = 'G', "Ganze Liste kopieren";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COPY_ALL;
+}
+@object GenInteractionClass LEFindGroup = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LEFind, @LENext;
+}
+@object GenTriggerClass LEFind = {
+    GI_visMoniker = 'S', "Suchen ...";
+    GI_kbdAccelerator = control 'f';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_FIND_OPEN;
+}
+@object GenTriggerClass LENext = {
+    GI_visMoniker = 'W', "Weitersuchen";
+    GI_kbdAccelerator = control 'g';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_FIND_NEXT;
+}
+
+/* ---------- Zeile ---------- */
+
+@object GenInteractionClass LRowMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'Z', "Zeile";
+    GI_comp = @LRGroup1, @LRGroup2, @LRGroup3;
+    GII_visibility = GIV_POPUP;
+}
+@object GenInteractionClass LRGroup1 = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LRInsert, @LRDuplicate, @LRDelete;
+}
+@object GenTriggerClass LRInsert = {
+    GI_visMoniker = 'N', "Neue Zeile";
+    GI_kbdAccelerator = control 'i';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_INSERT;
+}
+@object GenTriggerClass LRDuplicate = {
+    GI_visMoniker = 'V', "Verdoppeln";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DUPLICATE;
+}
+@object GenTriggerClass LRDelete = {
+    GI_visMoniker = 'L', "L\232schen";
+    GI_kbdAccelerator = control 'd';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DELETE;
+}
+@object GenInteractionClass LRGroup2 = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LRUp, @LRDown;
+}
+@object GenTriggerClass LRUp = {
+    GI_visMoniker = 'o', "Nach oben";
+    GI_kbdAccelerator = control 'u';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_UP;
+}
+@object GenTriggerClass LRDown = {
+    GI_visMoniker = 'u', "Nach unten";
+    GI_kbdAccelerator = control 'j';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DOWN;
+}
+@object GenInteractionClass LRGroup3 = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LRFill, @LRToday;
+}
+@object GenTriggerClass LRFill = {
+    GI_visMoniker = 'R', "Reihe ausf\237llen ...";
+    GI_kbdAccelerator = control 'r';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_FILL_OPEN;
+}
+@object GenTriggerClass LRToday = {
+    GI_visMoniker = 'H', "Heutiges Datum / jetzige Uhrzeit";
+    GI_kbdAccelerator = control 't';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_TODAY;
+}
+
+/* ---------- Liste ---------- */
+
+@object GenInteractionClass LListMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'L', "Liste";
+    GI_comp = @LLGroup1, @LLGroup2, @LLGroup3, @LLRemind;
+    GII_visibility = GIV_POPUP;
+}
+@object GenInteractionClass LLGroup1 = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LLSetup, @LLCols, @LLTempl;
+}
+@object GenTriggerClass LLSetup = {
+    GI_visMoniker = 'e', "Liste einrichten ...";
+    GI_kbdAccelerator = control 'e';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_SETUP_OPEN;
+}
+@object GenTriggerClass LLCols = {
+    GI_visMoniker = 'S', "Spalten ...";
+    GI_kbdAccelerator = control 'k';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_OPEN;
+}
+@object GenTriggerClass LLTempl = {
+    GI_visMoniker = 'V', "Vorlage w\212hlen ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_TEMPL_OPEN;
+}
+@object GenInteractionClass LLGroup2 = {
+    GI_comp = @LLSortUp, @LLSortDown;
+}
+@object GenTriggerClass LLSortUp = {
+    GI_visMoniker = 'N', "Nach Spalte sortieren, aufsteigend";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_SORT_UP;
+}
+@object GenTriggerClass LLSortDown = {
+    GI_visMoniker = 'a', "Nach Spalte sortieren, absteigend";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_SORT_DOWN;
+}
+@object GenInteractionClass LLGroup3 = {
+    GI_comp = @LLUncheck, @LLDelDone;
+}
+@object GenTriggerClass LLUncheck = {
+    GI_visMoniker = 'H', "Alle Haken entfernen";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_UNCHECK;
+}
+@object GenTriggerClass LLDelDone = {
+    GI_visMoniker = 'b', "Abgehakte Zeilen l\232schen ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DEL_DONE;
+}
+@object GenTriggerClass LLRemind = {
+    GI_visMoniker = 'F', "F\212lliges zeigen";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_REMIND;
+}
+
+@end MenuUI;
+
+/* Eigene Auswahl im Druckdialog. Das PrintControl haengt den Baum ein und
+ * macht ihn sichtbar; er darf hier noch nicht USABLE sein. */
+@start PrintUI;
+
+@object GenInteractionClass LPrintOpts = {
+    GI_comp = @LPrintBool, @LPrExtra;
+    GI_states = @default & ~GS_USABLE;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenBooleanGroupClass LPrintBool = {
+    GI_comp = @LPrColor, @LPrOpen;
+    GBGI_selectedBooleans = PRO_COLOR;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenBooleanClass LPrColor = { GI_visMoniker = 'F', "Farbig"; GBI_identifier = PRO_COLOR; }
+@object GenBooleanClass LPrOpen  = { GI_visMoniker = 'A', "Abgehaktes weglassen"; GBI_identifier = PRO_OPEN; }
+@object GenValueClass LPrExtra = {
+    GI_visMoniker = 'Z', "Zus\212tzliche leere Bl\212tter:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(50);
+    GVLI_value = MakeWWFixed(0);
+    GVLI_increment = MakeWWFixed(1);
+}
+
+@end PrintUI;

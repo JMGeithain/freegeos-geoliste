@@ -1,0 +1,354 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     gltext.goh  -  Zahl, Datum, Uhrzeit lesen und schreiben
+ *
+ *  Alle Felder der Liste sind Texte. Erst beim Sortieren, Zusammenzaehlen
+ *  und Erinnern werden sie hier in Zahlen umgerechnet.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("TextCode")
+
+/* ---------- Text zusammensetzen ---------- */
+
+/* Zahl an einen Text anhaengen, two: mindestens zweistellig */
+static void
+AddNum(char *d, word n, Boolean two)
+{
+    if (two && n < 10) strcat(d, "0");
+    UtilHex32ToAscii(d + strlen(d), n, UHTAF_NULL_TERMINATE);
+}
+
+/***********************************************************************
+ *              AddPart
+ ***********************************************************************
+ * ZWECK:       Das n-te Feld einer Liste an einen Text haengen.
+ * PARAMETER:   d    Ziel
+ *              s    Liste, z. B. "a|b|c"
+ *              sep  Trennzeichen
+ *              n    Feldnummer ab 0
+ *              max  Platz im Ziel mit Nullbyte
+ * RUECKGABE:   FALSE, wenn es das Feld nicht gibt
+ ***********************************************************************/
+static Boolean
+AddPart(char *d, const char *s, char sep, word n, word max)
+{
+    word len = strlen(d);
+
+    while (n && *s) {
+        if (*s++ == sep) n--;
+    }
+    if (n) return FALSE;
+    while (*s && *s != sep && len + 1 < max) d[len++] = *s++;
+    d[len] = 0;
+    return TRUE;
+}
+
+/* dasselbe fuer die Listen aus StringsUI, deren Felder alle kurz sind */
+static void
+AddField(char *d, const char *s, word n)
+{
+    AddPart(d, s, '|', n, strlen(d) + 32);
+}
+
+/* Leerzeichen am Anfang und Ende entfernen */
+static void
+Trim(char *s)
+{
+    word n = 0, len;
+
+    while (s[n] == ' ') n++;
+    len = strlen(s + n);
+    if (n) memmove(s, s + n, len + 1);
+    while (len && s[len - 1] == ' ') s[--len] = 0;
+}
+
+static Boolean
+IsDigit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/* ---------- Zahl ---------- */
+
+/***********************************************************************
+ *              ParseValue
+ ***********************************************************************
+ * ZWECK:       Zahl lesen: "12", "-3,5", "1.250,00", "4,99 EUR".
+ * PARAMETER:   s  Text
+ *              v  hierhin der Wert in Hundertsteln
+ * RUECKGABE:   TRUE, wenn der Text mit einer Zahl beginnt
+ * VORGEHEN:    Ein Punkt mit genau drei Ziffern dahinter trennt Tausender,
+ *              sonst gilt er wie das Komma als Dezimalzeichen.
+ ***********************************************************************/
+static Boolean
+ParseValue(const char *s, sdword *v)
+{
+    sdword  n = 0;
+    word    frac = 0, digits = 0;
+    Boolean neg = FALSE, point = FALSE;
+
+    *v = 0;
+    while (*s == ' ') s++;
+    if (*s == '-') {
+        neg = TRUE;
+        s++;
+    }
+    for (; *s; s++) {
+        if (IsDigit(*s)) {
+            if (point) {
+                if (frac == 2) continue;        /* mehr als zwei Stellen */
+                frac++;
+            }
+            if (n < 20000000L) n = n * 10 + (*s - '0');
+            digits++;
+        } else if (*s == '.' && !point && IsDigit(s[1]) && IsDigit(s[2]) &&
+                   IsDigit(s[3]) && !IsDigit(s[4])) {
+            continue;                           /* Tausenderpunkt */
+        } else if ((*s == ',' || *s == '.') && !point) {
+            point = TRUE;
+        } else {
+            break;
+        }
+    }
+    if (!digits) return FALSE;
+    while (frac++ < 2) n *= 10;
+    *v = neg ? -n : n;
+    return TRUE;
+}
+
+/* Hundertstel als Text anhaengen: 12 oder 12,50 */
+static void
+AddValue(char *d, sdword v)
+{
+    if (v < 0) {
+        strcat(d, "-");
+        v = -v;
+    }
+    UtilHex32ToAscii(d + strlen(d), v / 100, UHTAF_NULL_TERMINATE);
+    if (v % 100) {
+        strcat(d, STR(@StrKomma));
+        AddNum(d, (word) (v % 100), TRUE);
+    }
+}
+
+/* ---------- Datum ---------- */
+
+/* Schaltjahr nach dem gregorianischen Kalender */
+static Boolean
+IsLeap(word y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+}
+
+/* Laenge eines Monats; nur der Februar haengt vom Jahr ab. */
+static word
+MonthLen(word y, word m)
+{
+    static const byte len[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+
+    return (m == 2 && IsLeap(y)) ? 29 : len[m - 1];
+}
+
+/* Vergleichswert eines Datums: spaeter ist groesser. Kein Abstand in
+ * Tagen, aber auch fuer Geburtstage vor 1980 brauchbar. */
+static dword
+DateKey(word y, word m, word d)
+{
+    return (dword) y * 512 + m * 32 + d;
+}
+
+/* n Tage weitergehen, n darf negativ sein */
+static void
+MoveDate(word *y, word *m, word *d, sword n)
+{
+    while (n > 0) {
+        n--;
+        if (++*d <= MonthLen(*y, *m)) continue;
+        *d = 1;
+        if (++*m > 12) {
+            *m = 1;
+            (*y)++;
+        }
+    }
+    while (n < 0) {
+        n++;
+        if (--*d) continue;
+        if (!--*m) {
+            *m = 12;
+            (*y)--;
+        }
+        *d = MonthLen(*y, *m);
+    }
+}
+
+/* Datum anhaengen: 5.1.2027 */
+static void
+AddDate(char *t, word y, word m, word d)
+{
+    AddNum(t, d, FALSE);
+    strcat(t, ".");
+    AddNum(t, m, FALSE);
+    strcat(t, ".");
+    AddNum(t, y, FALSE);
+}
+
+/* Zahl aus Ziffern lesen, der Zeiger rueckt weiter */
+static word
+ReadNum(const char **s)
+{
+    word n = 0;
+
+    while (IsDigit(**s)) {
+        if (n < 6000) n = n * 10 + (**s - '0');
+        (*s)++;
+    }
+    return n;
+}
+
+/***********************************************************************
+ *              ParseDate
+ ***********************************************************************
+ * ZWECK:       Datum lesen: "5.1.", "5.1.27", "05.01.2027", dazu die
+ *              Kuerzel aus StrHeute (h, m, ue).
+ * PARAMETER:   s        Text
+ *              y, m, d  hierhin das Datum
+ * RUECKGABE:   FALSE, wenn es kein gueltiges Datum ist
+ * VORGEHEN:    Ohne Jahr gilt das laufende. Zweistellige Jahre bis 50
+ *              liegen im 21. Jahrhundert, die anderen im 20.
+ ***********************************************************************/
+static Boolean
+ParseDate(const char *s, word *y, word *m, word *d)
+{
+    static char t[4];
+    const char *p = s;
+    word i;
+
+    for (i = 0; i < 3; i++) {
+        t[0] = 0;
+        AddPart(t, STR(@StrHeute), '|', i, sizeof(t));
+        if (t[0] && !LocalCmpStringsNoCase(s, t, 0)) {
+            *y = sYear;
+            *m = sMonth;
+            *d = sDay;
+            MoveDate(y, m, d, i);
+            return TRUE;
+        }
+    }
+    *d = ReadNum(&p);
+    if (*p++ != '.') return FALSE;
+    while (*p == ' ') p++;
+    *m = ReadNum(&p);
+    if (*p == '.') p++;
+    while (*p == ' ') p++;
+    if (IsDigit(*p)) {
+        *y = ReadNum(&p);
+        if (*y <= 50) *y += 2000;
+        else if (*y < 100) *y += 1900;
+    } else {
+        *y = sYear;
+    }
+    if (*p) return FALSE;
+    return *m >= 1 && *m <= 12 && *y >= 1000 && *y <= 5000 &&
+           *d >= 1 && *d <= MonthLen(*y, *m);
+}
+
+/* ---------- Uhrzeit ---------- */
+
+/***********************************************************************
+ *              ParseTime
+ ***********************************************************************
+ * ZWECK:       Uhrzeit lesen: "8", "8:30", "8.30", "830", "8:30 Uhr".
+ * RUECKGABE:   Minuten seit Mitternacht oder NONE
+ ***********************************************************************/
+static word
+ParseTime(const char *s)
+{
+    word h, m = 0;
+
+    if (!IsDigit(*s)) return NONE;
+    h = ReadNum(&s);
+    if ((*s == ':' || *s == '.') && IsDigit(s[1])) {
+        s++;
+        m = ReadNum(&s);
+    } else if (h > 24) {                        /* 830 = 8:30 */
+        m = h % 100;
+        h /= 100;
+    }
+    if (h > 23 || m > 59) return NONE;
+    return h * 60 + m;
+}
+
+/* Minuten seit Mitternacht als Uhrzeit anhaengen: 8:05 */
+static void
+AddTime(char *d, word min)
+{
+    AddNum(d, min / 60, FALSE);
+    strcat(d, ":");
+    AddNum(d, min % 60, TRUE);
+}
+
+/***********************************************************************
+ *              Normalize
+ ***********************************************************************
+ * ZWECK:       Eingabe nach der Art der Spalte einheitlich schreiben:
+ *              "5.1." wird 5.1.2027, "830" wird 8:30, bei Kaestchen zaehlt
+ *              nur, ob etwas dasteht. Was sich nicht deuten laesst, bleibt
+ *              so stehen ("nach Absprache" ist als Uhrzeit erlaubt).
+ ***********************************************************************/
+static void
+Normalize(char *s, byte type)
+{
+    word y, m, d, t;
+
+    Trim(s);
+    if (!s[0]) return;
+    switch (type) {
+    case T_CHECK:
+        strcpy(s, "x");
+        break;
+    case T_COUNT:
+    case T_SIGN:
+        s[0] = 0;
+        break;
+    case T_DATE:
+        if (!ParseDate(s, &y, &m, &d)) break;
+        s[0] = 0;
+        AddDate(s, y, m, d);
+        break;
+    case T_TIME:
+        t = ParseTime(s);
+        if (t == NONE || strlen(s) > 5) break;  /* "8:30 Uhr" lassen */
+        s[0] = 0;
+        AddTime(s, t);
+        break;
+    }
+}
+
+/* ---------- Uhr ---------- */
+
+/* heutiges Datum aus der Systemuhr nach sYear, sMonth, sDay, sToday */
+static void
+ReadClock(void)
+{
+    TimerDateAndTime t;
+
+    TimerGetDateAndTime(&t);
+    sYear = t.TDAT_year;
+    sMonth = t.TDAT_month;
+    sDay = t.TDAT_day;
+    sToday = DateKey(sYear, sMonth, sDay);
+}
+
+/* Minuten seit Mitternacht */
+static word
+NowMinutes(void)
+{
+    TimerDateAndTime t;
+
+    TimerGetDateAndTime(&t);
+    return t.TDAT_hours * 60 + t.TDAT_minutes;
+}
+
+#pragma code_seg()

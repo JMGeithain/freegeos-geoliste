@@ -1,0 +1,657 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glbild.goh  -  Farben, Schrift, Tabelle zeichnen
+ *
+ *  Bildschirm und Drucker benutzen denselben Code. Wo die Tabelle liegt
+ *  und wie gross die Schrift ist, steht in tb (LTable).
+ *
+ ***********************************************************************/
+
+/* Farbe: Index fuer 16 Farben, dazu der genaue Farbton */
+typedef struct {
+    byte idx, r, g, b;
+} LColor;
+
+static const LColor cWhite  = { C_WHITE,      255, 255, 255 };
+static const LColor cBlack  = { C_BLACK,        0,   0,   0 };
+static const LColor cGray   = { C_DARK_GRAY,  110, 114, 122 };  /* Nebentext */
+static const LColor cGrid   = { C_LIGHT_GRAY, 186, 192, 200 };  /* Linien */
+static const LColor cRed    = { C_RED,        196,  20,  30 };  /* ueberfaellig */
+static const LColor cToday  = { C_YELLOW,     255, 224, 120 };  /* heute faellig */
+
+/* Farbschemata: kraeftig (Titel, Auswahl), mittel (Spaltenkoepfe), hell
+ * (jede zweite Zeile). Reihenfolge wie die Farbfelder im Dialog "Liste
+ * einrichten". */
+#define NUM_COLORS   8
+static const LColor sSchemes[NUM_COLORS][3] = {
+    { { C_BLUE,        38,  84, 160 }, { C_LIGHT_GRAY, 208, 220, 240 }, { C_WHITE, 240, 245, 252 } },
+    { { C_RED,        196,  60,  40 }, { C_LIGHT_GRAY, 246, 216, 206 }, { C_WHITE, 253, 243, 240 } },
+    { { C_GREEN,       30, 120,  60 }, { C_LIGHT_GRAY, 206, 232, 212 }, { C_WHITE, 241, 249, 243 } },
+    { { C_CYAN,        10, 124, 130 }, { C_LIGHT_GRAY, 202, 232, 234 }, { C_WHITE, 239, 249, 249 } },
+    { { C_BROWN,      146,  94,  30 }, { C_LIGHT_GRAY, 240, 226, 202 }, { C_WHITE, 252, 247, 238 } },
+    { { C_VIOLET,     124,  56, 150 }, { C_LIGHT_GRAY, 232, 214, 242 }, { C_WHITE, 248, 243, 251 } },
+    { { C_DARK_GRAY,   70,  78,  92 }, { C_LIGHT_GRAY, 220, 224, 230 }, { C_WHITE, 245, 246, 248 } },
+    { { C_BLACK,       30,  30,  34 }, { C_LIGHT_GRAY, 222, 222, 222 }, { C_WHITE, 246, 246, 246 } }
+};
+
+/* die Tabelle, die gerade gezeichnet wird */
+typedef struct {
+    sword x, w;                             /* linker Rand, Breite */
+    word  size;                             /* Schriftgroesse */
+    sword lh;                               /* Zeilenabstand der Schrift */
+    sword rowH;                             /* Mindesthoehe einer Zeile */
+    word  sumW;                             /* alle Spaltenbreiten zusammen */
+} LTable;
+
+static LTable tb;
+
+#pragma code_seg("DrawCode")
+
+/* ---------- Farben und Text ---------- */
+
+/* Flaechen-, Linien- und Textfarbe setzen: genauer Farbton ab 256 Farben
+ * (sRgb), sonst der naechste der 16 Grundfarben (idx) */
+static void
+PArea(const LColor *c)
+{
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetAreaColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+static void
+PLine(const LColor *c)
+{
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetLineColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+static void
+PText(const LColor *c)
+{
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetTextColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+
+/* Farbe k (0 kraeftig, 1 mittel, 2 hell) des Schemas dieser Liste */
+static const LColor *
+Scheme(word k)
+{
+    return &sSchemes[sL.color < NUM_COLORS ? sL.color : 0][k];
+}
+
+/* gefuelltes Rechteck */
+static void
+Fill(const LColor *c, sword x1, sword y1, sword x2, sword y2)
+{
+    PArea(c);
+    GrFillRect(curGs, x1, y1, x2, y2);
+}
+
+static Boolean sBold;                   /* am Bildschirm doppelt zeichnen */
+
+/***********************************************************************
+ *              Font
+ ***********************************************************************
+ * ZWECK:       Schrift einstellen.
+ * PARAMETER:   size  Groesse in Punkt; am Bildschirm nur 9, 10, 12, 14, 18
+ *              bold  fett
+ * VORGEHEN:    Am Bildschirm steht alles in der Systemschrift (sFont,
+ *              normalerweise Berkeley). Sie ist Punkt fuer Punkt gezeichnet
+ *              und darum auch klein gut lesbar, aber nur in den genannten
+ *              Groessen vorhanden. Der Drucker bekommt die Umrissschrift
+ *              URW Sans, die in jeder Groesse glatt ist.
+ ***********************************************************************/
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, sPrinting ? FID_DTC_URW_SANS : sFont, MakeWWFixed(size));
+    sBold = bold && size >= 12;
+    if (bold && sPrinting) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+/* Breite der ersten n Zeichen (0 = alle) in der eingestellten Schrift */
+static sword
+Width(const char *s, word n)
+{
+    return *s ? (sword) GrTextWidth(curGs, s, n) : 0;
+}
+
+/* Text ausgeben, n Zeichen (0 = alle). Berkeley hat keinen fetten Schnitt;
+ * am Bildschirm wird fetter Text um einen Punkt versetzt ein zweites Mal
+ * gezeichnet. */
+static void
+OutText(sword x, sword y, const char *s, word n)
+{
+    if (!*s) return;
+    GrDrawText(curGs, x, y, s, n);
+    if (sBold && !sPrinting) GrDrawText(curGs, x + 1, y, s, n);
+}
+
+static void
+TextRight(const char *s, sword x, sword y)
+{
+    OutText(x - Width(s, 0), y, s, 0);
+}
+static void
+TextCenter(const char *s, sword x, sword y)
+{
+    OutText(x - Width(s, 0) / 2, y, s, 0);
+}
+
+/* Text ab x, hoechstens w breit; was nicht passt, endet mit "..." */
+static void
+TextFit(const char *s, sword x, sword y, sword w)
+{
+    word  n = strlen(s);
+    sword dots;
+
+    if (!n || w < 4) return;
+    if (Width(s, 0) <= w) {
+        OutText(x, y, s, 0);
+        return;
+    }
+    dots = Width("\311", 0);
+    while (n > 1 && Width(s, n) + dots > w) n--;
+    OutText(x, y, s, n);
+    OutText(x + Width(s, n), y, "\311", 0);
+}
+
+/* Zeilenhoehe zur Schriftgroesse */
+static sword
+LineH(word size)
+{
+    return (sword) (size + size / 5 + 1);
+}
+
+/***********************************************************************
+ *              FitLine
+ ***********************************************************************
+ * ZWECK:       Wie viele Zeichen von s passen in eine Zeile der Breite w?
+ * RUECKGABE:   Zahl der Zeichen samt Leerzeichen dahinter, mindestens 1
+ * VORGEHEN:    Umbrochen wird am letzten Leerzeichen oder Bindestrich, der
+ *              noch passt. Ein einzelnes zu langes Wort (E-Mail-Adresse)
+ *              wird mittendrin getrennt, damit nichts verloren geht.
+ ***********************************************************************/
+static word
+FitLine(const char *s, sword w)
+{
+    word n = strlen(s), k;
+
+    if (n <= 1 || Width(s, 0) <= w) return n;
+    while (n > 1 && Width(s, n) > w) n--;
+    if (s[n] == ' ') return n + 1;
+    for (k = n; k > 1; k--) {
+        if (s[k - 1] == ' ' || s[k - 1] == '-') return k;
+    }
+    return n;
+}
+
+/* Zahl der Textzeilen, wenn s in der Breite w umbrochen wird */
+static word
+CountLines(const char *s, sword w)
+{
+    word n = 0;
+
+    while (*s && n < MAX_LINES) {
+        s += FitLine(s, w);
+        n++;
+    }
+    return n;
+}
+
+/* Text mit Umbruch zeichnen; Rest nach MAX_LINES Zeilen mit "..." */
+static void
+DrawLines(const char *s, sword x, sword y, sword w, word max)
+{
+    word n, k;
+
+    while (*s && max--) {
+        if (!max) {
+            TextFit(s, x, y, w);
+            return;
+        }
+        n = k = FitLine(s, w);
+        while (k > 1 && s[k - 1] == ' ') k--;   /* Leerzeichen am Ende */
+        OutText(x, y, s, k);
+        s += n;
+        y += tb.lh;
+    }
+}
+
+/* ---------- Aufteilung ---------- */
+
+/* Breitensumme der Spalten; nach jeder Aenderung an den Spalten */
+static void
+SumWidths(void)
+{
+    word c;
+
+    tb.sumW = 0;
+    for (c = 0; c < sL.nCols; c++) tb.sumW += sL.col[c].width;
+    if (!tb.sumW) tb.sumW = 1;
+}
+
+/* tb fuer den Bildschirm einstellen */
+static void
+ScreenTable(void)
+{
+    tb.x = 0;
+    tb.w = sW - 1;
+    /* nur Groessen, die es von der Systemschrift gibt */
+    tb.size = sL.size || sW >= 700 ? 12 : 10;
+    tb.lh = LineH(tb.size);
+    tb.rowH = sL.size == 2 ? 34 : sL.size == 1 ? 25 : 18;
+    SumWidths();
+}
+
+/* linke Kante einer Spalte; c = nCols: rechte Kante der Tabelle */
+static sword
+ColX(word c)
+{
+    word i, n = 0;
+
+    for (i = 0; i < c; i++) n += sL.col[i].width;
+    return tb.x + (sword) ((sdword) tb.w * n / tb.sumW);
+}
+
+/***********************************************************************
+ *              RowHeight
+ ***********************************************************************
+ * ZWECK:       Hoehe einer Zeile: so hoch, dass der laengste Text umbrochen
+ *              hineinpasst. curGs mit eingestellter Schrift ist noetig.
+ ***********************************************************************/
+static sword
+RowHeight(const LRow *r)
+{
+    word  c, n, max = 1;
+    sword h;
+
+    for (c = 0; c < sL.nCols; c++) {
+        if (sL.col[c].type != T_TEXT || !r->cell[c][0]) continue;
+        n = CountLines(r->cell[c], ColX(c + 1) - ColX(c) - 8);
+        if (n > max) max = n;
+    }
+    h = (sword) max * tb.lh + 5;
+    return h > tb.rowH ? h : tb.rowH;
+}
+
+/***********************************************************************
+ *              LayoutRows
+ ***********************************************************************
+ * ZWECK:       Obere Kanten aller Zeilen (sTop) neu ausrechnen. Eintrag
+ *              sNum ist die leere Zeile zum Weiterschreiben, sNum + 1 ihr
+ *              unterer Rand.
+ ***********************************************************************/
+static void
+LayoutRows(void)
+{
+    static LRow r;
+    word  i;
+    sword y = 0;
+
+    ScreenTable();
+    if (!sFile) return;
+    curGs = GrCreateState(sWin);
+    Font(tb.size, FALSE);
+    for (i = 0; i < sNum; i++) {
+        sTop[i] = y;
+        GetRow(i, &r);
+        y += RowHeight(&r);
+    }
+    sTop[sNum] = y;
+    sTop[sNum + 1] = y + tb.rowH;
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Rollbereich der Ansicht an die Zeilen anpassen */
+static void
+SetBounds(void)
+{
+    if (!sFile) return;
+    @send LView::MSG_GEN_VIEW_SET_DOC_BOUNDS(sTop[sNum + 1], 2000, 0, 0);
+}
+
+/* ---------- Zeilen zeichnen ---------- */
+
+/* Kaestchen, on: mit Haken */
+static void
+DrawBox(sword cx, sword cy, sword q, Boolean on)
+{
+    sword x = cx - q / 2, y = cy - q / 2;
+
+    Fill(&cWhite, x, y, x + q, y + q);
+    PLine(&cBlack);
+    GrDrawRect(curGs, x, y, x + q, y + q);
+    if (!on) return;
+    PLine(sColor ? Scheme(0) : &cBlack);
+    if (sPrinting) GrSetLineWidth(curGs, 0x14000L);     /* 1,25 Punkt */
+    GrDrawLine(curGs, x + 2, y + q / 2, x + q / 2 - 1, y + q - 3);
+    GrDrawLine(curGs, x + q / 2 - 1, y + q - 3, x + q - 2, y + 2);
+    GrDrawLine(curGs, x + 2, y + q / 2 + 1, x + q / 2 - 1, y + q - 2);
+    GrDrawLine(curGs, x + q / 2 - 1, y + q - 2, x + q - 2, y + 3);
+    if (sPrinting) GrSetLineWidth(curGs, 0x8000L);
+}
+
+/***********************************************************************
+ *              DrawCell
+ ***********************************************************************
+ * ZWECK:       Inhalt eines Feldes zeichnen; der Grund ist schon gefuellt.
+ * PARAMETER:   r       Zeile, NULL = leere Zeile zum Ausfuellen
+ *              n       Nummer der Zeile, fuer die laufende Nummer
+ *              c       Spalte
+ *              x1, y1, x2, y2  Rechteck
+ *              done    Zeile ist abgehakt
+ ***********************************************************************/
+static void
+DrawCell(const LRow *r, word n, word c, sword x1, sword y1, sword x2, sword y2,
+         Boolean done)
+{
+    static char t[8];
+    const char *s = r ? r->cell[c] : "";
+    const LColor *col = done ? &cGray : &cBlack;
+    word   y, m, d, lines;
+    sword  w = x2 - x1 - 8, ty, q;
+    dword  key;
+    sdword v;
+
+    switch (sL.col[c].type) {
+    case T_CHECK:
+        q = tb.size + (sPrinting ? 0 : 1);
+        if (q > x2 - x1 - 2) q = x2 - x1 - 2;
+        DrawBox((x1 + x2) / 2, (y1 + y2) / 2, q, s[0] != 0);
+        return;
+    case T_SIGN:
+        return;
+    case T_COUNT:
+        t[0] = 0;
+        AddNum(t, n + 1, FALSE);
+        PText(&cGray);
+        TextRight(t, x2 - 5, y1 + (y2 - y1 - tb.lh) / 2 + 1);
+        return;
+    }
+    if (!s[0]) return;
+    if (sL.col[c].type == T_DATE && !done && (sL.flags & LF_REMIND) &&
+        c == DueCol() && ParseDate(s, &y, &m, &d)) {
+        key = DateKey(y, m, d);
+        if (key == sToday) Fill(sColor ? &cToday : &cWhite, x1 + 1, y1 + 1, x2, y2);
+        else if (key < sToday && sColor) col = &cRed;
+    }
+    PText(col);
+    if (done) GrSetTextStyle(curGs, TS_STRIKE_THRU, 0);
+    lines = sL.col[c].type == T_TEXT ? CountLines(s, w) : 1;
+    ty = y1 + (y2 - y1 - (sword) lines * tb.lh) / 2 + 1;
+    if (lines > 1) {
+        DrawLines(s, x1 + 5, ty, w, MAX_LINES);
+    } else if (sL.col[c].type == T_VALUE && ParseValue(s, &v) && Width(s, 0) <= w) {
+        TextRight(s, x2 - 5, ty);               /* Zahlen rechtsbuendig */
+    } else {
+        TextFit(s, x1 + 5, ty, w);
+    }
+    GrSetTextStyle(curGs, 0, TS_STRIKE_THRU);
+}
+
+/***********************************************************************
+ *              DrawRow
+ ***********************************************************************
+ * ZWECK:       Eine Zeile mit Grund und Linien zeichnen.
+ * PARAMETER:   r     Zeile oder NULL
+ *              n     Nummer der Zeile
+ *              y, h  Lage
+ ***********************************************************************/
+static void
+DrawRow(const LRow *r, word n, sword y, sword h)
+{
+    Boolean done = r && RowDone(r);
+    word    c;
+    sword   x1, x2;
+
+    Fill((sL.flags & LF_ZEBRA) && (n & 1) && sColor ? Scheme(2) : &cWhite,
+         tb.x, y + 1, tb.x + tb.w, y + h);
+    Font(tb.size, FALSE);
+    for (c = 0; c < sL.nCols; c++) {
+        x1 = ColX(c);
+        x2 = ColX(c + 1);
+        DrawCell(r, n, c, x1, y, x2, y + h, done);
+        PLine(&cGrid);
+        GrDrawVLine(curGs, x1, y, y + h);
+    }
+    PLine(&cGrid);
+    GrDrawVLine(curGs, tb.x + tb.w, y, y + h);
+    GrDrawHLine(curGs, tb.x, y, tb.x + tb.w);   /* gehoert auch der vorigen */
+    GrDrawHLine(curGs, tb.x, y + h, tb.x + tb.w);
+}
+
+/* Spaltenkoepfe */
+static void
+DrawColHeads(sword y, sword h)
+{
+    word  c;
+    sword x1, x2, ty = y + (h - tb.lh) / 2 + 1;
+
+    Fill(sColor ? Scheme(1) : &cWhite, tb.x, y, tb.x + tb.w, y + h);
+    /* Passt ein Name nicht, bekommen alle Koepfe eine kleinere Schrift */
+    Font(tb.size, TRUE);
+    for (c = 0; c < sL.nCols; c++) {
+        if (Width(sL.col[c].name, 0) <= ColX(c + 1) - ColX(c) - 7) continue;
+        Font(tb.size - 2 < 9 ? 9 : tb.size - 2, TRUE);
+        break;
+    }
+    PText(&cBlack);
+    for (c = 0; c < sL.nCols; c++) {
+        x1 = ColX(c);
+        x2 = ColX(c + 1);
+        PLine(sPrinting ? &cGrid : &cWhite);
+        if (c || sPrinting) GrDrawVLine(curGs, x1, y, y + h);
+        if (sL.col[c].type == T_CHECK && Width(sL.col[c].name, 0) < x2 - x1 - 4) {
+            TextCenter(sL.col[c].name, (x1 + x2) / 2, ty);
+        } else if (sL.col[c].type == T_VALUE && Width(sL.col[c].name, 0) < x2 - x1 - 8) {
+            TextRight(sL.col[c].name, x2 - 5, ty);
+        } else {
+            TextFit(sL.col[c].name, x1 + 4, ty, x2 - x1 - 6);
+        }
+    }
+    if (sPrinting) {
+        PLine(&cGrid);
+        GrDrawRect(curGs, tb.x, y, tb.x + tb.w, y + h);
+    }
+}
+
+/* ---------- Bildschirm ---------- */
+
+/***********************************************************************
+ *              DrawEdit
+ ***********************************************************************
+ * ZWECK:       Das Feld zeichnen, in das gerade geschrieben wird: Text
+ *              (sBuf) einzeilig, dazu die Schreibmarke. Ist der Text zu
+ *              lang, wandert er so weit nach links, dass die Marke im Feld
+ *              bleibt.
+ ***********************************************************************/
+static void
+DrawEdit(sword x1, sword y1, sword x2, sword y2)
+{
+    word  first = 0, n;
+    sword w = x2 - x1 - 10, ty = y1 + (y2 - y1 - tb.lh) / 2 + 1, cx;
+
+    Fill(&cWhite, x1 + 1, y1 + 1, x2, y2);
+    Font(tb.size, FALSE);
+    PText(&cBlack);
+    while (first < sCur && Width(sBuf + first, sCur - first) > w) first++;
+    n = strlen(sBuf + first);
+    while (n > 1 && Width(sBuf + first, n) > w) n--;
+    if (n) OutText(x1 + 5, ty, sBuf + first, n);
+    cx = x1 + 5 + (sCur > first ? Width(sBuf + first, sCur - first) : 0);
+    PLine(&cBlack);
+    GrDrawVLine(curGs, cx, y1 + 3, y2 - 3);
+}
+
+/* Zeile n am Bildschirm, mit Auswahl und Eingabe; curGs ist gesetzt */
+static void
+PaintRow(word n)
+{
+    static LRow r;
+    sword x1, x2, y, h;
+
+    if (n > sNum) return;
+    y = sTop[n];
+    h = sTop[n + 1] - y;
+    if (n < sNum) {
+        GetRow(n, &r);
+        DrawRow(&r, n, y, h);
+    } else {
+        /* die leere Zeile zum Weiterschreiben */
+        Fill(&cWhite, 0, y + 1, sW, y + h);
+        PLine(&cGrid);
+        GrDrawHLine(curGs, 0, y, tb.w);
+        GrDrawHLine(curGs, 0, y + h, tb.w);
+        if (sNum < MAX_ROWS && !(sEdit && sRow == n)) {
+            Font(tb.size, FALSE);
+            PText(&cGray);
+            x1 = ColX(FirstCol());
+            OutText(x1 + 5, y + (h - tb.lh) / 2 + 1, STR(@StrNeueZeile), 0);
+        }
+    }
+    if (n != sRow || sCol >= sL.nCols) return;
+    x1 = ColX(sCol);
+    x2 = ColX(sCol + 1);
+    if (sEdit) DrawEdit(x1, y, x2, y + h);
+    PLine(Scheme(0));
+    GrDrawRect(curGs, x1, y, x2, y + h);
+    GrDrawRect(curGs, x1 + 1, y + 1, x2 - 1, y + h - 1);
+}
+
+/***********************************************************************
+ *              PaintRows
+ ***********************************************************************
+ * ZWECK:       Alle Zeilen zeichnen, die im sichtbaren (oder von GEOS neu
+ *              angeforderten) Bereich liegen.
+ ***********************************************************************/
+static void
+PaintRows(void)
+{
+    Rectangle b;
+    word      i;
+
+    if (!GrGetMaskBounds(curGs, &b)) return;    /* TRUE = hat geklappt */
+    if (!sFile) {
+        Fill(&cWhite, b.R_left, b.R_top, b.R_right + 1, b.R_bottom + 1);
+        PText(&cGray);
+        Font(14, FALSE);
+        tb.lh = 18;
+        DrawLines(STR(@StrKeine), 40, sH / 3, sW - 80, 4);
+        return;
+    }
+    ScreenTable();
+    for (i = 0; i <= sNum; i++) {
+        if ((sword) sTop[i + 1] < b.R_top) continue;
+        if ((sword) sTop[i] > b.R_bottom) break;
+        PaintRow(i);
+    }
+    /* noch einmal, damit der Rahmen der Auswahl ueber den Linien liegt */
+    if ((sword) sTop[sRow + 1] >= b.R_top && (sword) sTop[sRow] <= b.R_bottom) {
+        PaintRow(sRow);
+    }
+    /* darunter ist nichts mehr */
+    if ((sword) sTop[sNum + 1] + 1 <= b.R_bottom) {
+        Fill(&cWhite, b.R_left, sTop[sNum + 1] + 1, b.R_right + 1, b.R_bottom + 1);
+    }
+    if (b.R_right >= sW - 1) {
+        Fill(&cWhite, sW, b.R_top, b.R_right + 1, b.R_bottom + 1);
+    }
+}
+
+/***********************************************************************
+ *              PaintHead
+ ***********************************************************************
+ * ZWECK:       Kopf zeichnen: Titelleiste mit Titel, Zusatz und rechts dem
+ *              Stand (Zeilen, Abgehaktes, Summe), darunter die Spalten.
+ ***********************************************************************/
+static void
+PaintHead(void)
+{
+    static sdword sum[MAX_COLS];
+    static char   t[64];
+    word  done, c;
+    sword rw, x;
+
+    if (!sFile) {
+        Fill(&cWhite, 0, -HEAD_H, sHeadW, 0);
+        return;
+    }
+    ScreenTable();
+    Totals(sum, &done);
+    t[0] = 0;
+    if ((sL.flags & LF_STRIKE) && FindType(T_CHECK) != NONE && sNum) {
+        AddNum(t, done, FALSE);
+        strcat(t, STR(@StrVon));
+        AddNum(t, sNum, FALSE);
+        strcat(t, STR(@StrErledigt));
+    } else {
+        AddNum(t, sNum, FALSE);
+        strcat(t, sNum == 1 ? STR(@StrEineZeile) : STR(@StrZeilen));
+    }
+    c = FindType(T_VALUE);
+    if ((sL.flags & LF_SUM) && c != NONE) {
+        strcat(t, "  \245  ");
+        strcat(t, STR(@StrSumme));
+        strcat(t, " ");
+        AddValue(t, sum[c]);
+    }
+
+    Fill(Scheme(0), 0, -HEAD_H, sHeadW, -COLS_H);
+    PText(&cWhite);
+    Font(12, FALSE);
+    rw = Width(t, 0) + 16;
+    TextRight(t, sHeadW - 8, -HEAD_H + 6);
+    Font(14, TRUE);
+    TextFit(sL.title, 8, -HEAD_H + 5, sHeadW - 16 - rw);
+    x = 8 + Width(sL.title, 0) + 14;
+    if (sL.note[0] && x < sHeadW - rw - 60) {
+        Font(10, FALSE);
+        TextFit(sL.note, x, -HEAD_H + 9, sHeadW - rw - x - 8);
+    }
+    DrawColHeads(-COLS_H, COLS_H);
+    Fill(Scheme(1), tb.w, -COLS_H, sHeadW, 0);  /* ueber dem Rollbalken */
+}
+
+/* ---------- sofort zeichnen, ohne das Fenster vorher zu loeschen ---------- */
+
+static void
+RedrawHead(void)
+{
+    if (!sHeadWin) return;
+    curGs = GrCreateState(sHeadWin);
+    PaintHead();
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* eine Zeile */
+static void
+RedrawRow(word n)
+{
+    if (!sWin || !sFile) return;
+    curGs = GrCreateState(sWin);
+    ScreenTable();
+    PaintRow(n);
+    /* Der Auswahlrahmen dieser Zeile liegt auf den Linien der Nachbarn;
+     * liegt die Auswahl woanders, ist er schon uebermalt. */
+    if (n && n - 1 == sRow) PaintRow(n - 1);
+    if (n + 1 == sRow) PaintRow(n + 1);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* alles */
+static void
+Redraw(void)
+{
+    RedrawHead();
+    if (!sWin) return;
+    curGs = GrCreateState(sWin);
+    PaintRows();
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+#pragma code_seg()

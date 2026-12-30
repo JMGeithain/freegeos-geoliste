@@ -1,0 +1,843 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     gliste.goc  -  Hauptdatei: Typen, Klassen, Fenster,
+ *                            globaler Zustand, Nachrichten
+ *
+ *  Listen fuer alle Gelegenheiten: Unterschriften, Einkauf, Aufgaben,
+ *  Arbeitsplan, Teilnehmer, Werkzeug, Zeitplan, Erinnerungen ...
+ *    - Vorlagen mit passenden Spalten, alles frei aenderbar
+ *    - Eingabe direkt in der Tabelle, Kaestchen zum Abhaken
+ *    - Sortieren, Suchen, Summe, Reihen ausfuellen
+ *    - Erinnerung an faellige Termine
+ *    - Drucken auf A4, auch mit leeren Zeilen zum Ausfuellen
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+/* So liest sich das Programm:
+ *   gliste.goc    diese Datei: Typen, Klassen, Fenster, globaler Zustand,
+ *                 ganz unten die Nachrichten (@method)
+ *   glmenue.goh   Menues und Druckdialog
+ *   gldialog.goh  die Dialoge (Vorlage, Liste einrichten, Spalten ...)
+ *   glvorl.goh    die Vorlagen als Text
+ *   gldaten.goh   Dokumentdatei: Kopfblock, Zeilen, Rueckgaengig, Vorlage
+ *   gltext.goh    Zahl, Datum und Uhrzeit lesen und schreiben
+ *   glbild.goh    Farben, Schrift, Tabelle zeichnen
+ *   gldruck.goh   die Druckseiten
+ *   glablauf.goh  Ablauf: Auswahl, Eingabe, Maus, Tastatur
+ *   glbefehl.goh  Befehle: Sortieren, Suchen, Reihe, Zwischenablage ...
+ *   glfenster.goh Dialoge fuellen und auslesen
+ *   glicon.goh, gllogo.goh   Programmsymbole und Logo
+ *
+ * Ablauf: Alles laeuft im Prozess. Er ist der Inhalt beider Ansichten
+ * (Maus, Tastatur, Neuzeichnen), Ausgabe der Dokumentgruppe (Datei
+ * geoeffnet, geschlossen ...), Ziel aller Menuepunkte und des
+ * PrintControl. Die Dialoge laufen im UI-Thread; der Prozess fragt ihre
+ * Felder mit @call ab.
+ *
+ * Fenster: oben LHeadView mit Titel und Spaltenkoepfen, darunter LView mit
+ * den Zeilen und dem Rollbalken. Beide melden sich mit denselben
+ * Nachrichten beim Prozess. Damit er sie unterscheiden kann, liegt der Kopf
+ * im Bereich y = -HEAD_H bis 0, die Zeilen beginnen bei y = 0.
+ *
+ * Dokument: Im Kopfblock (Map-Block) der Datei steht ein LList mit Titel,
+ * Spalten und Aussehen. Die Zeilen (LRow) stehen in einem Huge Array. Vom
+ * Kopfblock haelt das Programm eine Kopie (sL); SaveHead() schreibt sie
+ * nach jeder Aenderung zurueck.
+ *
+ * Umlaute im GEOS-Zeichensatz als Oktalzahl: \212 = ae, \232 = oe,
+ * \237 = ue, \200 \205 \206 = Ae Oe Ue, \247 = ss.
+ */
+
+@include <stdapp.goh>
+@include <spool.goh>
+@include <Objects/gDocCtrl.goh>
+@include <Objects/helpCC.goh>
+@include <Objects/vTextC.goh>
+@include <Objects/clipbrd.goh>
+#include <print.h>
+#include <input.h>
+#include <file.h>
+#include <vm.h>
+#include <hugearr.h>
+#include <timer.h>
+#include <timedate.h>
+#include <localize.h>
+#include <uDialog.h>
+#include <token.h>
+#include <Ansi/string.h>
+#include <Ansi/ctype.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define HELP_FILE    "GeoListe Hilfe"       /* USERDATA\HELP */
+#define INI_CAT      "GeoListe"             /* Abschnitt in GEOS.INI */
+#define MANUF_ID     16506                  /* Hersteller-ID */
+#define DOC_TOKEN    "GLSD"                 /* Kennung der Listen */
+#define PROTO_MAJOR  1                      /* Fassung des Dokumentformats */
+#define PROTO_MINOR  0
+
+/* Groessen des Dokuments. NICHT aendern: LList und LRow stehen so in der
+ * Datei. */
+#define MAX_COLS     10                     /* Spalten */
+#define CELL_LEN     56                     /* Text eines Feldes mit Nullbyte */
+#define NAME_LEN     24                     /* Name einer Spalte */
+#define TITLE_LEN    48
+#define NOTE_LEN     100
+
+#define MAX_ROWS     500                    /* Zeilen im Dokument */
+#define MAX_LINES    4                      /* Textzeilen in einem Feld */
+#define NONE         0xffff                 /* "keine Spalte", "keine Zeile" */
+
+/* Arten von Spalten; zugleich Feldnummer in StrArten */
+#define T_TEXT       0
+#define T_CHECK      1                      /* Kaestchen: Feld "x" oder leer */
+#define T_COUNT      2                      /* laufende Nummer, von selbst */
+#define T_VALUE      3                      /* Zahl, wird zusammengezaehlt */
+#define T_DATE       4
+#define T_TIME       5
+#define T_SIGN       6                      /* bleibt leer (Unterschrift) */
+#define NUM_TYPES    7
+
+/* Eigenschaften einer Liste (LList.flags) */
+#define LF_BLANK     0x0001                 /* Blatt mit leeren Zeilen fuellen */
+#define LF_SUM       0x0002                 /* Summe unter der Liste */
+#define LF_STRIKE    0x0004                 /* Abgehaktes durchstreichen */
+#define LF_REMIND    0x0008                 /* an faellige Termine erinnern */
+#define LF_ZEBRA     0x0010                 /* jede zweite Zeile getoent */
+#define LF_LAND      0x0020                 /* Querformat */
+#define LF_DATE      0x0040                 /* Datum auf das Blatt drucken */
+
+/* Kaestchen im Druckdialog */
+#define PRO_COLOR    1
+#define PRO_OPEN     2                      /* Abgehaktes weglassen */
+
+/* Reihe ausfuellen, Suchen */
+#define MAX_FILL     200
+
+/* Druckblatt A4 hoch in Punkt (1/72 Zoll) */
+#define PAGE_S       595                    /* kurze Seite */
+#define PAGE_L       842                    /* lange Seite */
+#define PAGE_MARGIN  18                     /* so viel laesst der Drucker frei */
+
+/* Anzeige in Bildpunkten */
+#define TITLE_H      26                     /* Titelleiste */
+#define COLS_H       20                     /* Spaltenkoepfe */
+#define HEAD_H       (TITLE_H + COLS_H)
+#define VIEW_W       600                    /* Startgroesse, passt auf VGA */
+#define VIEW_H       290
+#define MIN_VIEW_W   420
+#define MIN_VIEW_H   160
+
+#define REMIND_TICKS (15 * 60)              /* alle 15 s auf die Uhr sehen */
+
+/***********************************************************************
+ *              Typen
+ ***********************************************************************/
+
+/* eine Spalte */
+typedef struct {
+    char name[NAME_LEN];
+    byte type;                              /* T_... */
+    byte width;                             /* Breite im Verhaeltnis */
+    byte spare[2];
+} LColumn;
+
+/* die ganze Liste ohne Zeilen: Kopfblock der Dokumentdatei */
+typedef struct {
+    char title[TITLE_LEN];
+    char note[NOTE_LEN];                    /* Zusatz unter dem Titel */
+    word flags;                             /* LF_... */
+    word color;                             /* Nummer in sSchemes */
+    word size;                              /* Zeilenhoehe 0 bis 2 */
+    word nCols;
+    LColumn col[MAX_COLS];
+    VMBlockHandle rows;                     /* Huge Array mit LRow */
+    byte spare[32];
+} LList;
+
+/* eine Zeile */
+typedef struct {
+    char cell[MAX_COLS][CELL_LEN];
+} LRow;
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+@class LProcessClass, GenProcessClass;
+    @message void MSG_LP_TICK();                /* Uhr der Erinnerung */
+    @message void MSG_LP_DUE();                 /* nach dem Oeffnen: Faelliges */
+    /* Bearbeiten */
+    @message void MSG_LP_UNDO();
+    @message void MSG_LP_CUT();
+    @message void MSG_LP_COPY();
+    @message void MSG_LP_PASTE();
+    @message void MSG_LP_COPY_ALL();            /* ganze Liste kopieren */
+    @message void MSG_LP_CLEAR();               /* Feld leeren */
+    @message void MSG_LP_FIND_OPEN();
+    @message void MSG_LP_FIND_NEXT();
+    /* Zeile */
+    @message void MSG_LP_INSERT();
+    @message void MSG_LP_DELETE();
+    @message void MSG_LP_DUPLICATE();
+    @message void MSG_LP_UP();
+    @message void MSG_LP_DOWN();
+    @message void MSG_LP_FILL_OPEN();           /* Reihe ausfuellen */
+    @message void MSG_LP_FILL_APPLY();
+    @message void MSG_LP_TODAY();               /* heutiges Datum einsetzen */
+    /* Liste */
+    @message void MSG_LP_SETUP_OPEN();
+    @message void MSG_LP_SETUP_APPLY();
+    @message void MSG_LP_SORT_UP();
+    @message void MSG_LP_SORT_DOWN();
+    @message void MSG_LP_UNCHECK();             /* alle Haken entfernen */
+    @message void MSG_LP_DEL_DONE();            /* Abgehakte loeschen */
+    @message void MSG_LP_REMIND();              /* Faelliges zeigen */
+    @message void MSG_LP_EXPORT();              /* als CSV speichern */
+    /* Dialog "Vorlage" */
+    @message void MSG_LP_TEMPL_OPEN();
+    @message void MSG_LP_TEMPL_APPLY();
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_LP_TEMPL_QUERY;
+    /* Dialog "Spalten" */
+    @message void MSG_LP_COLS_OPEN();
+    @message void MSG_LP_COLS_CLOSE();
+    @message void MSG_LP_COLS_NEW();
+    @message void MSG_LP_COLS_DELETE();
+    @message void MSG_LP_COLS_LEFT();
+    @message void MSG_LP_COLS_RIGHT();
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_LP_COLS_QUERY;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_LP_COLS_SELECT;
+@endc;
+
+/* neverSaved: Der Prozess-Zustand wird nicht in eine Datei gesichert */
+@classdecl LProcessClass, neverSaved;
+
+/***********************************************************************
+ *              Programm, Symbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object GenApplicationClass LApp = {
+    GI_visMoniker = list { @LTextMoniker, @LLargeIconMoniker,
+                           @LSmallIconMoniker, @LTinyIconMoniker,
+                           @LMiniIconMoniker };
+    GI_comp = @LPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @LPrimary;
+    /* Die Dokumentsteuerung muss beim Start dabei sein, damit ein
+     * Doppelklick auf eine Liste sie gleich oeffnet */
+    gcnList(MANUFACTURER_ID_GEOWORKS, MGCNLT_ACTIVE_LIST) = @LDocControl;
+    gcnList(MANUFACTURER_ID_GEOWORKS, MGCNLT_APP_STARTUP) = @LDocControl;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_SELF_LOAD_OPTIONS) =
+        @LDocControl, @LPrintControl;
+    ATTR_GEN_INIT_FILE_CATEGORY = INI_CAT;
+    ATTR_GEN_APPLICATION_PRINT_CONTROL = @LPrintControl;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker LTextMoniker = "GeoListe";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+/* Symbole der Listen im GeoManager */
+@visMoniker LDocMonikerList = list { @LDocLargeIconMoniker,
+                                     @LDocSmallIconMoniker,
+                                     @LDocTinyIconMoniker,
+                                     @LDocMiniIconMoniker };
+@include "glicon.goh"
+@include "gllogo.goh"
+@end ICONRESOURCE;
+
+/* Alle Texte der Anzeige - im ResEdit uebersetzbar. Listen sind mit "|"
+ * getrennt (siehe AddField). */
+@start StringsUI, data;
+
+@chunk char StrArten[]    = "Text|K\212stchen|Laufende Nummer|Zahl|Datum|Uhrzeit|Zum Ausf\237llen";
+@chunk char StrTage[]     = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
+@chunk char StrTg[]       = "Mo|Di|Mi|Do|Fr|Sa|So";
+/* so darf man ein Datum abkuerzen: heute, morgen, uebermorgen */
+@chunk char StrHeute[]    = "h|m|\237";
+@chunk char StrKomma[]    = ",";
+@chunk char StrNeueZeile[] = "(neue Zeile)";
+@chunk char StrNeueSpalte[] = "Neue Spalte";
+@chunk char StrZeilen[]   = " Zeilen";
+@chunk char StrEineZeile[] = " Zeile";
+@chunk char StrErledigt[] = " erledigt";
+@chunk char StrVon[]      = " von ";
+@chunk char StrSumme[]    = "Summe";
+@chunk char StrSeite[]    = "Seite ";
+@chunk char StrStand[]    = "Stand: ";
+@chunk char StrFuss[]     = "GeoListe f\237r FreeGEOS";
+@chunk char StrKeine[]    = "Keine Liste ge\232ffnet. Mit \343Datei\322 eine neue anlegen oder \232ffnen.";
+/* Erinnerung */
+@chunk char StrUeber[]    = "\206berf\212llig: ";
+@chunk char StrHeuteFaellig[] = "Heute: ";
+@chunk char StrErinnern[] = "Erinnerung: ";
+@chunk char StrAbhaken[]  = "Als erledigt abhaken?";
+@chunk char StrNichtsFaellig[] = "Heute ist nichts f\212llig.";
+@chunk char StrKeinDatum[] = "Zum Erinnern braucht die Liste eine Spalte mit der Art \343Datum\322 (Men\237 Liste, Spalten).";
+@chunk char StrWeitere[]  = "und weitere";
+/* Meldungen */
+@chunk char StrFrageVorlage[] = "Die Vorlage ersetzt alle Spalten und Zeilen dieser Liste. Fortfahren?";
+@chunk char StrFrageDone[]  = "Alle abgehakten Zeilen l\232schen?";
+@chunk char StrFrageSpalte[] = "Diese Spalte mit ihrem Inhalt l\232schen?";
+@chunk char StrFrageDatei[] = "Die Datei gibt es schon. \206berschreiben?";
+@chunk char StrExportiert[] = "Gespeichert im Ordner DOCUMENT als ";
+@chunk char StrExportFehler[] = "Die Datei konnte nicht geschrieben werden.";
+@chunk char StrVoll[]       = "Mehr als 500 Zeilen sind nicht m\232glich.";
+@chunk char StrSpaltenVoll[] = "Mehr als 10 Spalten sind nicht m\232glich.";
+@chunk char StrKeinKaestchen[] = "Die Liste hat keine Spalte mit K\212stchen.";
+@chunk char StrNichtGefunden[] = "Der Text kommt in der Liste nicht vor.";
+@chunk char StrReiheLeer[]  = "Bitte zuerst das Feld w\212hlen, mit dem die Reihe beginnt. Es darf nicht leer sein.";
+@chunk char StrClipName[]   = "GeoListe";
+
+@end StringsUI;
+
+@include "glvorl.goh"
+
+/***********************************************************************
+ *              Hauptfenster
+ ***********************************************************************/
+
+@start Interface;
+
+/* GA_KBD_SEARCH_PATH: GEOS sucht Tastenkuerzel (GI_kbdAccelerator) nur in
+ * Zweigen, die so gekennzeichnet sind - vom Fenster bis zum Menuepunkt. */
+@object GenPrimaryClass LPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @LFileMenu, @LEditMenu, @LRowMenu, @LListMenu, @LViews,
+              @LToolbar, @LAboutDialog, @LTemplDialog, @LSetupDialog,
+              @LColsDialog, @LFillDialog, @LFindDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+@object GenInteractionClass LViews = {
+    GI_comp = @LHeadView, @LView;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_CUSTOM_CHILD_SPACING = SST_PIXELS | 0;
+}
+
+/* Titel und Spaltenkoepfe; liegt bei y = -HEAD_H bis 0 */
+@object GenViewClass LHeadView = {
+    GI_states = @default & ~GS_ENABLED;
+    GVI_content = process;
+    GVI_attrs = @default & ~GVA_FOCUSABLE;
+    GVI_origin = { { 0, 0 }, { 0, -HEAD_H } };
+    GVI_docBounds = { 0, -HEAD_H, 2000, 0 };
+    GVI_color = { C_WHITE, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FIXED_SIZE = { 0, SST_PIXELS | HEAD_H, 0 };  /* 0: Breite frei */
+}
+
+/* Die Zeilen. Die Spalten werden immer auf die ganze Breite verteilt,
+ * gerollt wird nur senkrecht. Ohne Dokument ist die Ansicht gesperrt.
+ * GVA_SEND_ALL_KBD_CHARS: Bild auf und ab sollen die Auswahl bewegen und
+ * nicht nur die Ansicht rollen. */
+@object GenViewClass LView = {
+    GI_states = @default & ~GS_ENABLED;
+    GVI_content = process;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_DONT_SEND_KBD_RELEASES |
+                GVA_SEND_ALL_KBD_CHARS;
+    GVI_vertAttrs = @default | GVDA_SCROLLABLE;
+    GVI_docBounds = { 0, 0, 2000, 100 };
+    GVI_increment = { 20, 18 };
+    GVI_color = { C_WHITE, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | MIN_VIEW_W, SST_PIXELS | MIN_VIEW_H, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+/* Knopfleiste; was gerade nichts bewirkt, graut UpdateButtons aus */
+@object GenInteractionClass LToolbar = {
+    GI_states = @default & ~GS_ENABLED;
+    GI_comp = @LBarRow, @LBarList, @LBPrint;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
+}
+@object GenInteractionClass LBarRow = {
+    GI_comp = @LBInsert, @LBDelete, @LBUp, @LBDown;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass LBInsert = {
+    GI_visMoniker = "Neue Zeile";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_INSERT;
+}
+@object GenTriggerClass LBDelete = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DELETE;
+}
+@object GenTriggerClass LBUp = {
+    GI_visMoniker = "Hoch";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_UP;
+}
+@object GenTriggerClass LBDown = {
+    GI_visMoniker = "Runter";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_DOWN;
+}
+@object GenInteractionClass LBarList = {
+    GI_comp = @LBSort, @LBCols;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass LBSort = {
+    GI_visMoniker = "Sortieren";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_SORT_UP;
+}
+@object GenTriggerClass LBCols = {
+    GI_visMoniker = "Spalten ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_OPEN;
+}
+@object GenTriggerClass LBPrint = {
+    GI_visMoniker = "Drucken ...";
+    GTI_destination = @LPrintControl;
+    GTI_actionMsg = MSG_PRINT_CONTROL_INITIATE_PRINT;
+}
+
+@end Interface;
+
+@include "glmenue.goh"
+@include "gldialog.goh"
+
+/* Dokumentgruppe: legt fuer die offene Datei ein GenDocument an und meldet
+ * dem Prozess, was mit ihr geschieht (MSG_META_DOC_OUTPUT_...). */
+@start DocGroupUI, notDetachable;
+
+@object GenDocumentGroupClass LDocGroup = {
+    GDGI_untitledName = "Neue Liste";
+    GDGI_documentControl = LDocControl;
+    GDGI_output = process;
+    GDGI_protocolMajor = PROTO_MAJOR;
+    GDGI_protocolMinor = PROTO_MINOR;
+}
+
+@end DocGroupUI;
+
+/***********************************************************************
+ *              Globaler Zustand
+ ***********************************************************************/
+
+/* Dokument */
+static VMFileHandle sFile;              /* offene Datei, 0 = keine */
+static LList   sL;                      /* Kopie des Kopfblocks */
+static word    sNum;                    /* Zahl der Zeilen */
+static Boolean sNew;                    /* gerade neu angelegt */
+
+/* Rueckgaengig: was zuletzt geschah und was man braucht, um es
+ * zurueckzunehmen (siehe Undo in gldaten.goh) */
+#define U_NONE       0
+#define U_ROW        1                  /* Zeile sUIdx sah aus wie sURow */
+#define U_DEL        2                  /* Zeile sURow stand an sUIdx */
+#define U_INS        3                  /* Zeile sUIdx ist neu */
+#define U_SWAP       4                  /* sUIdx und die naechste getauscht */
+#define U_ALL        5                  /* ganze Liste liegt in sTemp */
+static word    sUndo;
+static word    sUIdx;
+static LRow    sURow;
+static LList   sUList;                  /* U_ALL: Kopfblock, rows in sTemp */
+static VMFileHandle sTemp;              /* Hilfsdatei dafuer */
+static char    sTempName[FILE_LONGNAME_BUFFER_SIZE];
+
+/* Anzeige */
+static word    sRow, sCol;              /* gewaehltes Feld; Zeile sNum ist
+                                         * die leere zum Weiterschreiben */
+static word    sTop[MAX_ROWS + 2];      /* obere Kante jeder Zeile */
+static word    sDrag = NONE;            /* Spalte, deren Rand man zieht */
+
+/* Eingabe in ein Feld */
+static Boolean sEdit;                   /* es wird gerade geschrieben */
+static char    sBuf[CELL_LEN];
+static word    sCur;                    /* Schreibmarke */
+static word    sEnterCol;               /* hierhin springt die Eingabetaste */
+
+/* Erinnerung */
+static TimerHandle sTimer;
+static word    sTimerId;
+static word    sYear, sMonth, sDay;     /* heute */
+static dword   sToday;                  /* dasselbe als Zahl, siehe DateKey */
+static sword   sLastMin;                /* bis hierhin ist schon erinnert */
+
+/* Dialoge */
+static word    sDlgCol;                 /* Spalte im Dialog "Spalten" */
+
+/* Zeichnen */
+static WindowHandle sWin, sHeadWin;     /* Fenster der Ansichten, 0 = zu */
+static GStateHandle curGs;
+static word    sW = VIEW_W;             /* Breite der Tabelle */
+static word    sHeadW = VIEW_W;         /* Breite des Kopfes */
+static word    sH = VIEW_H;
+static Boolean sRgb;                    /* mindestens 256 Farben */
+static Boolean sColor = TRUE;           /* farbig (Drucken: waehlbar) */
+static Boolean sPrinting;               /* gezeichnet wird fuer den Drucker */
+static FontID  sFont = FID_BERKELEY;    /* Systemschrift, siehe Font() */
+
+/* Text aus StringsUI; der Block ist waehrend der Laufzeit gesperrt, siehe
+ * MSG_GEN_PROCESS_OPEN_APPLICATION */
+#define STR(o)       ((char *) LMemDeref(o))
+
+@include "gltext.goh"
+@include "gldaten.goh"
+@include "glbild.goh"
+@include "gldruck.goh"
+@include "glablauf.goh"
+@include "glbefehl.goh"
+@include "glfenster.goh"
+
+/***********************************************************************
+ *              Prozess: Start und Ende
+ ***********************************************************************/
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_OPEN_APPLICATION (LProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmstart: Texte sperren, Farbtiefe und Systemschrift
+ *              feststellen, Hilfsdatei fuer "Rueckgaengig" anlegen, Symbol
+ *              der Dokumente anmelden, Uhr starten.
+ * AUFGERUFEN:  System beim Programmstart
+ * PARAMETER:   attachFlags, launchBlock, extraState (nicht benutzt)
+ ***********************************************************************/
+@method LProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    dword         size;                 /* Systemgroesse, nicht benutzt */
+    byte          dc;
+
+    MemLock(OptrToHandle(@StrArten));
+    MemLock(OptrToHandle(@StrVorlagen));
+    sFont = GrGetDefFontID(&size);
+    FilePushDir();
+    FileSetStandardPath(SP_WASTE_BASKET);
+    sTempName[0] = 0;                   /* VMOpen denkt sich einen Namen aus */
+    sTemp = VMOpen(sTempName, VMAF_FORCE_READ_WRITE, VMO_TEMP_FILE, 0);
+    FilePopDir();
+    ReadClock();
+
+    @call LApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+    dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+    sRgb = (dc == DC_COLOR_8 || dc == DC_CF_RGB);
+    TokenDefineToken(TOKEN_CHARS('G', 'L', 'S', 'D'), MANUF_ID,
+                     @LDocMonikerList, 0);
+
+    @callsuper();
+    StartClock();
+}
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_CLOSE_APPLICATION (LProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmende: Uhr anhalten, Hilfsdatei loeschen, Bloecke
+ *              freigeben.
+ * RUECKGABE:   MemHandle der Oberklasse
+ ***********************************************************************/
+@method LProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    MemHandle mh;
+
+    if (sTimer) TimerStop(sTimer, sTimerId);
+    sTimer = NullHandle;
+    mh = @callsuper();
+    if (sTemp) {
+        VMClose(sTemp, FALSE);
+        FilePushDir();
+        FileSetStandardPath(SP_WASTE_BASKET);
+        FileDelete(sTempName);
+        FilePopDir();
+        sTemp = NullHandle;
+    }
+    MemUnlock(OptrToHandle(@StrVorlagen));
+    MemUnlock(OptrToHandle(@StrArten));
+    return mh;
+}
+
+/***********************************************************************
+ *              Dokument (Meldungen der Dokumentgruppe)
+ ***********************************************************************/
+
+/* Neue Datei fuellen: leere Liste */
+@method LProcessClass, MSG_META_DOC_OUTPUT_INITIALIZE_DOCUMENT_FILE
+{
+    InitFile(file);
+    sNew = TRUE;
+    return FALSE;                               /* kein Fehler */
+}
+
+/* Datei ist offen: Liste einlesen und zeigen. Bei einer neuen Liste gleich
+ * die Vorlagen anbieten, sonst an Faelliges erinnern. */
+@method LProcessClass, MSG_META_DOC_OUTPUT_ATTACH_UI_TO_DOCUMENT
+{
+    word id;
+
+    sFile = file;
+    LoadHead();
+    ForgetUndo();
+    sEdit = FALSE;
+    sRow = 0;
+    sCol = FirstCol();
+    sEnterCol = sCol;
+    ReadClock();
+    sLastMin = NowMinutes();
+    Refresh();
+    if (sNew) {
+        @send process::MSG_LP_TEMPL_OPEN();
+    } else if (sL.flags & LF_REMIND) {
+        /* eine Sekunde spaeter, wenn das Fenster fertig gezeichnet ist */
+        TimerStart(TIMER_EVENT_ONE_SHOT, HandleToOptr(GeodeGetProcessHandle()),
+                   60, MSG_LP_DUE, 0, &id);
+    }
+    sNew = FALSE;
+}
+
+/* Datei wird geschlossen: Dialoge zu, nichts mehr zeichnen */
+@method LProcessClass, MSG_META_DOC_OUTPUT_DETACH_UI_FROM_DOCUMENT
+{
+    CloseDialogs();
+    ForgetUndo();
+    sEdit = FALSE;
+    sFile = NullHandle;
+    sNum = 0;
+    UpdateButtons();
+    Redraw();
+}
+
+/* Vor dem Speichern: Was noch im Eingabefeld steht, gehoert dazu */
+@method LProcessClass, MSG_META_DOC_OUTPUT_WRITE_CACHED_DATA_TO_FILE
+{
+    if (sFile) StoreEdit();
+}
+
+/* Nach "Zurueck zur letzten Fassung" steht anderes in der Datei */
+@method LProcessClass, MSG_META_DOC_OUTPUT_READ_CACHED_DATA_FROM_FILE
+{
+    if (!sFile) return;
+    sEdit = FALSE;
+    ForgetUndo();
+    LoadHead();
+    Refresh();
+}
+
+/* "Speichern unter": Das Dokument steht jetzt in einer anderen Datei */
+@method LProcessClass, MSG_META_DOC_OUTPUT_SAVE_AS_COMPLETED
+{
+    sFile = file;
+    LoadHead();
+}
+
+/***********************************************************************
+ *              Ansichten: Fenster, Maus, Tastatur
+ ***********************************************************************/
+
+/* Eine Ansicht geht auf: Fenster und Groesse merken. Gezeichnet wird erst
+ * bei MSG_META_EXPOSED, wenn GEOS die Flaeche freigibt. */
+@method LProcessClass, MSG_META_CONTENT_VIEW_WIN_OPENED
+{
+    if (viewWindow == @call LHeadView::MSG_GEN_VIEW_GET_WINDOW()) {
+        sHeadWin = viewWindow;
+        sHeadW = viewWidth;
+    } else {
+        sWin = viewWindow;
+        sW = viewWidth;
+        sH = viewHeight;
+        LayoutRows();
+        SetBounds();
+    }
+}
+
+/* Ansicht zu: kein Fenster mehr, Redraw tut dann nichts. */
+@method LProcessClass, MSG_META_CONTENT_VIEW_WIN_CLOSED
+{
+    if (viewWindow == sHeadWin) sHeadWin = NullHandle;
+    if (viewWindow == sWin) sWin = NullHandle;
+}
+
+/* Fenstergroesse geaendert: alles neu aufteilen */
+@method LProcessClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    if (viewWindow == sHeadWin) {
+        sHeadW = viewWidth;
+    } else {
+        sH = viewHeight;
+        if (sW != viewWidth) {
+            sW = viewWidth;
+            LayoutRows();
+            SetBounds();
+        }
+    }
+    Redraw();
+}
+
+/* GEOS will eine Flaeche neu gezeichnet haben */
+@method LProcessClass, MSG_META_EXPOSED
+{
+    curGs = GrCreateState(win);
+    GrBeginUpdate(curGs);
+    if (win == sHeadWin) PaintHead();
+    else PaintRows();
+    GrEndUpdate(curGs);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Mausklick: Tastatur zur Ansicht holen, Klick auswerten */
+@method LProcessClass, MSG_META_START_SELECT
+{
+    retVal->flags = MRF_PROCESSED;
+    @send LView::MSG_META_GRAB_FOCUS_EXCL();
+    if (sFile) HandleClick(xPosition, yPosition, (inputState & BI_DOUBLE_PRESS) != 0);
+}
+
+/* Maus bewegt: nur beim Ziehen eines Spaltenrandes wichtig */
+@method LProcessClass, MSG_META_PTR
+{
+    retVal->flags = MRF_PROCESSED;
+    if (sDrag != NONE) DragColumn(xPosition);
+}
+
+/* Taste losgelassen: Spaltenrand steht fest */
+@method LProcessClass, MSG_META_END_SELECT
+{
+    retVal->flags = MRF_PROCESSED;
+    if (sDrag != NONE) EndDrag();
+}
+
+/***********************************************************************
+ *              MSG_META_KBD_CHAR (LProcessClass)
+ ***********************************************************************
+ * ZWECK:       Taste erst selbst auswerten, sonst zurueck an die Ansicht.
+ * VORGEHEN:    Menuekuerzel mit Strg und Alt behandelt die Ansicht. AltGr
+ *              (rechte Alt-Taste) liefert aber auch Zeichen wie @, die in
+ *              den Text gehoeren; sie kommen mit der Zeichenklasse 0.
+ *              CF_TEMP_ACCENT: Akzent, auf den noch ein Buchstabe folgt.
+ ***********************************************************************/
+@method LProcessClass, MSG_META_KBD_CHAR
+{
+    word shift = flags >> 8;
+
+    if (sFile && !(flags & (CF_RELEASE | CF_STATE_KEY | CF_TEMP_ACCENT)) &&
+        (!(shift & (SS_LALT | SS_LCTRL | SS_RCTRL | SS_RALT)) ||
+         ((shift & SS_RALT) && !(character >> 8)))) {
+        if (HandleKey(character, (shift & (SS_LSHIFT | SS_RSHIFT)) != 0)) return;
+    }
+    @send LView::MSG_META_FUP_KBD_CHAR(character, flags, state);
+}
+
+/***********************************************************************
+ *              Menues und Knoepfe
+ ***********************************************************************/
+
+/* Menues und Knopfleiste sind duenne Huellen: Jede Nachricht ruft genau
+ * eine Funktion. So gibt es fuer jeden Befehl nur einen Weg, egal ob er aus
+ * dem Menue, von der Knopfleiste oder von der Tastatur kommt. Commit()
+ * uebernimmt vorher, was noch im Eingabefeld steht. */
+@method LProcessClass, MSG_LP_TICK       { Tick(); }
+@method LProcessClass, MSG_LP_DUE        { if (sFile && !sEdit) ShowDue(FALSE); }
+@method LProcessClass, MSG_LP_UNDO       { DoUndo(); }
+@method LProcessClass, MSG_LP_CUT        { CopyCell(); ClearCell(); }
+@method LProcessClass, MSG_LP_COPY       { CopyCell(); }
+@method LProcessClass, MSG_LP_PASTE      { PasteText(); }
+@method LProcessClass, MSG_LP_COPY_ALL   { CopyAll(); }
+@method LProcessClass, MSG_LP_CLEAR      { ClearCell(); }
+@method LProcessClass, MSG_LP_INSERT     { NewRow(); }
+@method LProcessClass, MSG_LP_DELETE     { DeleteRow(); }
+@method LProcessClass, MSG_LP_DUPLICATE  { DuplicateRow(); }
+@method LProcessClass, MSG_LP_UP         { MoveRow(-1); }
+@method LProcessClass, MSG_LP_DOWN       { MoveRow(1); }
+@method LProcessClass, MSG_LP_TODAY      { InsertToday(); }
+@method LProcessClass, MSG_LP_SORT_UP    { SortRows(FALSE); }
+@method LProcessClass, MSG_LP_SORT_DOWN  { SortRows(TRUE); }
+@method LProcessClass, MSG_LP_UNCHECK    { UncheckAll(); }
+@method LProcessClass, MSG_LP_DEL_DONE   { DeleteDone(); }
+@method LProcessClass, MSG_LP_REMIND     { if (sFile) { Commit(); ShowDue(TRUE); } }
+@method LProcessClass, MSG_LP_EXPORT     { ExportCsv(); }
+
+/***********************************************************************
+ *              Dialoge (Funktionen in glfenster.goh)
+ ***********************************************************************/
+
+@method LProcessClass, MSG_LP_TEMPL_OPEN  { TemplOpen(); }
+@method LProcessClass, MSG_LP_TEMPL_APPLY { TemplApply(); }
+@method LProcessClass, MSG_LP_TEMPL_QUERY { TemplQuery(list, item); }
+
+@method LProcessClass, MSG_LP_SETUP_OPEN  { SetupOpen(); }
+@method LProcessClass, MSG_LP_SETUP_APPLY { SetupApply(); }
+
+@method LProcessClass, MSG_LP_COLS_OPEN   { ColsOpen(); }
+@method LProcessClass, MSG_LP_COLS_CLOSE  { ColsStore(); }
+@method LProcessClass, MSG_LP_COLS_NEW    { ColsNew(); }
+@method LProcessClass, MSG_LP_COLS_DELETE { ColsDelete(); }
+@method LProcessClass, MSG_LP_COLS_LEFT   { ColsMove(-1); }
+@method LProcessClass, MSG_LP_COLS_RIGHT  { ColsMove(1); }
+@method LProcessClass, MSG_LP_COLS_QUERY  { ColsQuery(list, item); }
+@method LProcessClass, MSG_LP_COLS_SELECT { ColsSelect(selection); }
+
+@method LProcessClass, MSG_LP_FILL_OPEN   { FillOpen(); }
+@method LProcessClass, MSG_LP_FILL_APPLY  { FillApply(); }
+@method LProcessClass, MSG_LP_FIND_OPEN   { FindOpen(); }
+@method LProcessClass, MSG_LP_FIND_NEXT   { FindNext(); }
+
+/***********************************************************************
+ *              Drucken
+ ***********************************************************************/
+
+/* Das PrintControl fragt nach dem Namen des Dokuments */
+@method LProcessClass, MSG_PRINT_GET_DOC_NAME
+{
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_NAME(
+        sL.title[0] ? sL.title : STR(@StrClipName));
+}
+
+/***********************************************************************
+ *              MSG_PRINT_START_PRINTING (LProcessClass)
+ ***********************************************************************
+ * ZWECK:       Liste drucken.
+ * AUFGERUFEN:  LPrintControl, nachdem im Dialog "Drucken" gewaehlt wurde
+ * PARAMETER:   printCtrlOD  das PrintControl
+ *              gstate       hierhin zeichnen, 1 Einheit = 1/72 Zoll
+ * VORGEHEN:    Ein erster Durchgang zaehlt nur die Seiten, der zweite
+ *              zeichnet. Farben gehen immer als RGB hinaus; Schwarzweiss-
+ *              Drucker rastern sie selbst.
+ ***********************************************************************/
+@method LProcessClass, MSG_PRINT_START_PRINTING
+{
+    PageSizeReport psr;
+    word    opts, extra, pages;
+    Boolean rgb = sRgb;
+
+    Commit();
+    opts = @call LPrintBool::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    extra = GetNum(@LPrExtra);
+
+    /* Blatt hoch oder quer melden */
+    psr.PSR_width = (sL.flags & LF_LAND) ? PAGE_L : PAGE_S;
+    psr.PSR_height = (sL.flags & LF_LAND) ? PAGE_S : PAGE_L;
+    psr.PSR_layout.PL_paper = (sL.flags & LF_LAND) ?
+        (PO_LANDSCAPE * PLP_ORIENTATION) | PT_PAPER : PT_PAPER;
+    psr.PSR_margins.PCMP_left = psr.PSR_margins.PCMP_top =
+        psr.PSR_margins.PCMP_right = psr.PSR_margins.PCMP_bottom = PAGE_MARGIN;
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_SIZE_INFO(&psr);
+
+    curGs = gstate;
+    sRgb = sPrinting = TRUE;
+    sColor = (opts & PRO_COLOR) != 0;
+    pages = PrintList(0, extra, (opts & PRO_OPEN) != 0);
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1, pages);
+    PrintList(pages, extra, (opts & PRO_OPEN) != 0);
+    curGs = NullHandle;
+    sRgb = rgb;
+    sColor = TRUE;
+    sPrinting = FALSE;
+    ScreenTable();
+    @call printCtrlOD::MSG_PRINT_CONTROL_PRINTING_COMPLETED();
+}

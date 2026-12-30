@@ -1,0 +1,51 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glvorl.goh  -  die Vorlagen
+ *
+ *  Jede Vorlage ist ein Text mit Feldern, getrennt durch "|":
+ *    Titel | Zusatz | Farbe 0-7 | Zeilenhoehe 0-2 | Eigenschaften |
+ *    Spalten | Startspalte | Startwerte ...
+ *  Eigenschaften, Buchstaben:  L leere Zeilen drucken, S Summe,
+ *    D Abgehaktes durchstreichen, E erinnern, Q Querformat, H heutiges
+ *    Datum aufs Blatt
+ *  Spalten, mit ";" getrennt:  Name,Art,Breite
+ *    Art: T Text, K Kaestchen, N laufende Nummer, Z Zahl, D Datum,
+ *    U Uhrzeit, S zum Ausfuellen
+ *  Startwerte fuellen untereinander die Startspalte (ab 0 gezaehlt).
+ *
+ *  Uebersetzen: Zahlen und Buchstaben stehen lassen, nur die Texte aendern.
+ *  Neue Vorlage: Chunk anlegen, in sTempl (gldaten.goh) eintragen und
+ *  den Namen in StrVorlagen an derselben Stelle ergaenzen.
+ *
+ ***********************************************************************/
+
+@start TemplateUI, data;
+
+@chunk char StrVorlagen[] = "Leere Liste|Anwesenheitsliste|Arbeitsplan|Ausgaben|Checkliste|Einkaufsliste|Erinnerungen|Essensplan|G\212steliste|Geburtstage|Haushaltsplan|Inventarliste|Materialliste|Mitbringliste|Packliste|Projektplan|Teilnehmerliste|Telefonliste|ToDo-Liste|Unterschriftenliste|Werkzeugausleihe|Werkzeugliste|Zeitplan";
+
+@chunk char VLeer[]     = "Neue Liste||0|0||Nr.,N,6;Eintrag,T,50;Bemerkung,T,40|0";
+@chunk char VAnwesend[] = "Anwesenheitsliste|Gruppe:|3|1|LQ|Nr.,N,5;Name,T,30;1.,K,6;2.,K,6;3.,K,6;4.,K,6;5.,K,6;6.,K,6;7.,K,6;Bemerkung,T,20|0";
+@chunk char VArbeit[]   = "Arbeitsplan|Woche vom:|0|2|LQ|Name,T,14;Montag,T,14;Dienstag,T,14;Mittwoch,T,14;Donnerstag,T,14;Freitag,T,14;Samstag,T,14;Sonntag,T,14|0";
+@chunk char VAusgaben[] = "Ausgaben||2|0|S|Datum,D,14;Wof\237r,T,40;Bezahlt von,T,20;Betrag,Z,14|0";
+@chunk char VCheck[]    = "Checkliste||2|1|D|OK,K,5;Punkt,T,50;Zust\212ndig,T,20;Bemerkung,T,25|0";
+@chunk char VEinkauf[]  = "Einkaufsliste||2|0|DS|OK,K,6;Artikel,T,40;Menge,T,16;Gesch\212ft,T,24;Preis,Z,14|0";
+@chunk char VErinner[]  = "Erinnerungen||1|0|DE|OK,K,6;Datum,D,15;Uhrzeit,U,11;Woran,T,42;Bemerkung,T,26|0";
+@chunk char VEssen[]    = "Essensplan|Woche vom:|1|2|Q|Tag,T,16;Fr\237hst\237ck,T,24;Mittagessen,T,30;Abendessen,T,26|0|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
+@chunk char VGaeste[]   = "G\212steliste|Feier am:|5|0|S|Nr.,N,6;Name,T,34;Personen,Z,13;Zugesagt,K,13;Bemerkung,T,34|0";
+@chunk char VGeburt[]   = "Geburtstage||5|0||Name,T,30;Geburtstag,D,16;Telefon,T,20;Geschenkidee,T,34|0";
+@chunk char VHaushalt[] = "Haushaltsplan|Woche vom:|3|1|Q|Aufgabe,T,28;Wer,T,16;Mo,K,6;Di,K,6;Mi,K,6;Do,K,6;Fr,K,6;Sa,K,6;So,K,6|0|M\237ll hinausbringen|Abwaschen|Staub saugen|W\212sche waschen|Bad putzen|K\237che putzen|Einkaufen|Blumen gie\247en";
+@chunk char VInventar[] = "Inventarliste||6|0|SH|Nr.,N,6;Gegenstand,T,36;Anzahl,Z,11;Raum,T,20;Wert,Z,14;Bemerkung,T,20|0";
+@chunk char VMaterial[] = "Materialliste|Vorhaben:|4|0|DS|Nr.,N,6;Material,T,36;Menge,T,14;Bezugsquelle,T,22;Preis,Z,13;Da,K,6|0";
+@chunk char VMitbring[] = "Mitbringliste|Bitte eintragen, wer was mitbringt|1|2|L|Nr.,N,7;Was,T,40;Menge,T,18;Wer,T,35|0";
+@chunk char VPack[]     = "Packliste|Reise nach:|6|0|D|OK,K,6;Gegenstand,T,44;Anzahl,T,12;Bemerkung,T,34|1|Ausweis|Geld und Karten|Fahrkarten|Schl\237ssel|Ladeger\212t|Medikamente|Zahnb\237rste|Handtuch|Unterw\212sche|Socken|Hosen|Hemden|Pullover|Regenjacke|Schuhe|Schlafanzug|Buch";
+@chunk char VProjekt[]  = "Projektplan|Projekt:|0|0|DEQ|Fertig,K,8;Aufgabe,T,36;Zust\212ndig,T,18;Beginn,D,13;Ende,D,13;Stand,T,24|0";
+@chunk char VTeil[]     = "Teilnehmerliste|Veranstaltung:|0|1|LS|Nr.,N,6;Name,T,30;Telefon / E-Mail,T,28;Beitrag,Z,12;Unterschrift,S,28|0";
+@chunk char VTelefon[]  = "Telefonliste||7|0||Name,T,28;Telefon,T,20;Mobil,T,20;E-Mail,T,32|0";
+@chunk char VTodo[]     = "ToDo-Liste||4|0|DE|OK,K,6;Aufgabe,T,50;Wichtig,K,10;Bis wann,D,16;Bemerkung,T,26|0";
+@chunk char VUnter[]    = "Unterschriftenliste|Mit meiner Unterschrift unterst\237tze ich folgendes Anliegen:|0|2|L|Nr.,N,6;Name,T,28;Anschrift,T,34;Datum,S,13;Unterschrift,S,30|0";
+@chunk char VAusleihe[] = "Werkzeugausleihe||7|0|DE|Werkzeug,T,30;Ausgeliehen an,T,26;Seit,D,14;Zur\237ck bis,D,14;Zur\237ck,K,10|0";
+@chunk char VWerkzeug[] = "Werkzeugliste|Werkstatt:|7|0|H|Nr.,N,6;Werkzeug,T,34;Anzahl,Z,11;Lagerort,T,22;Zustand,T,18;Da,K,6|0";
+@chunk char VZeit[]     = "Zeitplan|Veranstaltung:|6|0||Beginn,U,11;Ende,U,11;Programmpunkt,T,40;Ort,T,20;Zust\212ndig,T,20|0|9:00|10:00|11:00|12:00|13:00|14:00|15:00|16:00";
+
+@end TemplateUI;

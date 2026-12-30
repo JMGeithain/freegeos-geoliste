@@ -1,0 +1,27 @@
+GEOLISTE 1.1 FÜR FREEGEOS
+=========================
+
+Listen für alle Gelegenheiten, mit 23 Vorlagen.
+
+INSTALLATION
+  GLISTE.GEO in den Ordner WORLD kopieren und "GeoListe" öffnen.
+  GLHILFE.000 in den Ordner USERDATA\HELP kopieren (Hilfe mit "?" oder F1).
+  GLISTEEC.GEO ist nur für ein EC-System (Fehlerprüfung).
+
+DRUCKEN
+  Im Druckdialog unter "Optionen" das Papier DIN A4 einstellen und speichern.
+
+TASTEN
+  Eingabe   nächste Zeile        Tab       nächstes Feld
+  F2        Feld bearbeiten      Esc       Eingabe verwerfen
+  Strg+I    Zeile einfügen       Strg+D    Zeile löschen
+  Strg+U    Zeile nach oben      Strg+J    Zeile nach unten
+  Strg+R    Reihe ausfüllen      Strg+T    heutiges Datum
+  Strg+E    Liste einrichten     Strg+K    Spalten
+  Strg+F    suchen               Strg+Z    rückgängig
+
+ERINNERUNGEN
+  melden sich nur, solange die Liste geöffnet ist.
+
+2026 (c) Johannes Möller, Syhra - Apache-Lizenz 2.0
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)

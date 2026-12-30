@@ -1,0 +1,672 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glbefehl.goh  -  Befehle: Zeilen, Sortieren, Suchen, Reihe
+ *                              ausfuellen, Zwischenablage, CSV
+ *
+ ***********************************************************************/
+
+#pragma code_seg("EditCode")
+
+/* ---------- Rueckgaengig ---------- */
+
+static void
+DoUndo(void)
+{
+    if (!sFile) return;
+    if (sEdit) {                                /* erst die Eingabe */
+        CancelEdit();
+        return;
+    }
+    if (sUndo == U_NONE) return;
+    Undo();
+    SaveHead();
+    Refresh();
+}
+
+/* ---------- Felder und Zeilen ---------- */
+
+/* gewaehltes Feld leeren */
+static void
+ClearCell(void)
+{
+    static LRow r;
+
+    if (!sFile) return;
+    Commit();
+    if (sRow >= sNum || !CanEdit(sCol)) return;
+    GetRow(sRow, &r);
+    if (!r.cell[sCol][0]) return;
+    RememberRow(sRow);
+    r.cell[sCol][0] = 0;
+    PutRow(sRow, &r);
+    RowChanged(sRow);
+}
+
+/* heutiges Datum in das gewaehlte Feld, bei einer Uhrzeit die jetzige */
+static void
+InsertToday(void)
+{
+    if (!sFile) return;
+    Commit();
+    if (!CanEdit(sCol) || sL.col[sCol].type == T_CHECK) return;
+    StartEdit(' ');
+    if (!sEdit) return;
+    ReadClock();
+    sBuf[0] = 0;
+    if (sL.col[sCol].type == T_TIME) AddTime(sBuf, NowMinutes());
+    else AddDate(sBuf, sYear, sMonth, sDay);
+    Commit();
+}
+
+/* Zeile r bei n einfuegen, merken und waehlen */
+static void
+AddRow(word n, const LRow *r)
+{
+    ForgetUndo();
+    if (!InsertRow(n, r)) {
+        Tell(STR(@StrVoll));
+        return;
+    }
+    sUIdx = sRow = n;
+    sUndo = U_INS;
+    Refresh();
+}
+
+/* leere Zeile ueber der gewaehlten; am Ende geht es zur leeren Zeile, die
+ * dort immer schon wartet */
+static void
+NewRow(void)
+{
+    static LRow r;
+
+    if (!sFile) return;
+    Commit();
+    if (sRow >= sNum) return;
+    memset(&r, 0, sizeof(r));
+    AddRow(sRow, &r);
+}
+
+static void
+DuplicateRow(void)
+{
+    static LRow r;
+
+    if (!sFile) return;
+    Commit();
+    if (sRow >= sNum) return;
+    GetRow(sRow, &r);
+    AddRow(sRow + 1, &r);
+}
+
+static void
+DeleteRow(void)
+{
+    if (!sFile) return;
+    Commit();
+    if (sRow >= sNum) return;
+    RememberRow(sRow);
+    sUndo = U_DEL;
+    RemoveRow(sRow);
+    Refresh();
+}
+
+/* Zeile mit der darueber (-1) oder darunter (1) tauschen */
+static void
+MoveRow(sword dir)
+{
+    static LRow a, b;
+    word n;
+
+    if (!sFile) return;
+    Commit();
+    if (sRow >= sNum || (dir < 0 ? !sRow : sRow + 1 >= sNum)) return;
+    n = dir < 0 ? sRow - 1 : sRow;
+    GetRow(n, &a);
+    GetRow(n + 1, &b);
+    PutRow(n, &b);
+    PutRow(n + 1, &a);
+    ForgetUndo();
+    sUIdx = n;
+    sUndo = U_SWAP;
+    sRow += dir;
+    Refresh();
+}
+
+/* ---------- Haken ---------- */
+
+/* alle Haken entfernen, z. B. fuer den naechsten Einkauf */
+static void
+UncheckAll(void)
+{
+    static LRow r;
+    word i, c;
+
+    if (!sFile) return;
+    Commit();
+    if (FindType(T_CHECK) == NONE) {
+        Tell(STR(@StrKeinKaestchen));
+        return;
+    }
+    RememberAll();
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        for (c = 0; c < sL.nCols; c++) {
+            if (sL.col[c].type == T_CHECK) r.cell[c][0] = 0;
+        }
+        PutRow(i, &r);
+    }
+    Refresh();
+}
+
+/* abgehakte Zeilen loeschen */
+static void
+DeleteDone(void)
+{
+    static LRow r;
+    word i;
+
+    if (!sFile) return;
+    Commit();
+    if (!Ask(STR(@StrFrageDone))) return;
+    RememberAll();
+    for (i = sNum; i-- > 0; ) {                 /* von hinten */
+        GetRow(i, &r);
+        if (RowDone(&r)) RemoveRow(i);
+    }
+    Refresh();
+}
+
+/* ---------- Sortieren ---------- */
+
+/***********************************************************************
+ *              CompareCells
+ ***********************************************************************
+ * ZWECK:       Zwei Felder nach der Art der Spalte vergleichen.
+ * RUECKGABE:   < 0, 0, > 0; leere Felder und solche, die sich nicht deuten
+ *              lassen, kommen immer ans Ende (auch bei absteigend)
+ ***********************************************************************/
+static sword
+CompareCells(const char *a, const char *b, byte type, Boolean down)
+{
+    word    y, m, d;
+    sdword  va = 0, vb = 0;
+    Boolean oka = a[0] != 0, okb = b[0] != 0;
+    sword   r;
+
+    switch (type) {
+    case T_VALUE:
+        oka = ParseValue(a, &va);
+        okb = ParseValue(b, &vb);
+        break;
+    case T_DATE:
+        oka = ParseDate(a, &y, &m, &d);
+        if (oka) va = (sdword) DateKey(y, m, d);
+        okb = ParseDate(b, &y, &m, &d);
+        if (okb) vb = (sdword) DateKey(y, m, d);
+        break;
+    case T_TIME:
+        va = ParseTime(a);
+        vb = ParseTime(b);
+        oka = va != NONE;
+        okb = vb != NONE;
+        break;
+    case T_CHECK:                               /* Offenes zuerst */
+        va = oka;
+        vb = okb;
+        oka = okb = TRUE;
+        break;
+    }
+    if (!oka || !okb) return oka ? -1 : okb ? 1 : 0;
+    if (type == T_TEXT) r = LocalCmpStringsNoCase(a, b, 0);
+    else r = va < vb ? -1 : va > vb;
+    return down ? -r : r;
+}
+
+/***********************************************************************
+ *              SortRows
+ ***********************************************************************
+ * ZWECK:       Zeilen nach der gewaehlten Spalte sortieren.
+ * VORGEHEN:    Sortiert wird eine Liste von Zeilennummern (binaeres
+ *              Einfuegen, gleiche Zeilen behalten ihre Reihenfolge), denn
+ *              die Zeilen selbst sind zu gross fuer den Speicher. Danach
+ *              entsteht ein neues Huge Array in dieser Reihenfolge.
+ ***********************************************************************/
+static void
+SortRows(Boolean down)
+{
+    static word  order[MAX_ROWS];
+    static char  key[CELL_LEN];
+    static LRow  r;
+    VMBlockHandle rows;
+    LRow *p;
+    word  i, k, lo, hi, mid, size, c;
+    byte  type;
+
+    if (!sFile) return;
+    Commit();
+    if (sNum < 2) return;
+    /* laufende Nummer und Unterschrift haben keinen Inhalt */
+    c = CanEdit(sCol) ? sCol : FirstCol();
+    type = sL.col[c].type;
+    for (i = 0; i < sNum; i++) {
+        GetRow(i, &r);
+        strcpy(key, r.cell[c]);
+        lo = 0;
+        hi = i;
+        while (lo < hi) {
+            mid = (lo + hi) / 2;
+            HugeArrayLock(sFile, sL.rows, order[mid], (void **) &p, &size);
+            if (CompareCells(key, p->cell[c], type, down) < 0) hi = mid;
+            else lo = mid + 1;
+            HugeArrayUnlock(p);
+        }
+        for (k = i; k > lo; k--) order[k] = order[k - 1];
+        order[lo] = i;
+    }
+    RememberAll();
+    rows = HugeArrayCreate(sFile, sizeof(LRow), 0);
+    for (i = 0; i < sNum; i++) {
+        GetRow(order[i], &r);
+        HugeArrayAppend(sFile, rows, 1, &r);
+    }
+    HugeArrayDestroy(sFile, sL.rows);
+    sL.rows = rows;
+    SaveHead();
+    sRow = 0;
+    Refresh();
+}
+
+/* ---------- Suchen ---------- */
+
+/* kommt der Text what in s vor? what ist schon in Grossbuchstaben */
+static Boolean
+Contains(const char *s, const char *what)
+{
+    static char up[CELL_LEN];
+
+    strcpy(up, s);
+    LocalUpcaseString(up, 0);
+    return strstr(up, what) != NULL;
+}
+
+/***********************************************************************
+ *              FindText
+ ***********************************************************************
+ * ZWECK:       Naechstes Feld mit dem Text what waehlen.
+ * VORGEHEN:    Es geht hinter dem gewaehlten Feld los und nach dem Ende
+ *              oben weiter, bis alles einmal durchsucht ist.
+ ***********************************************************************/
+static void
+FindText(char *what)
+{
+    static LRow r;
+    word row = sRow, col = sCol, n;
+
+    if (!what[0]) return;
+    LocalUpcaseString(what, 0);
+    for (n = 0; n <= sNum + 1; n++) {
+        GetRow(row, &r);
+        for (col = n ? 0 : col + 1; col < sL.nCols; col++) {
+            if (sL.col[col].type == T_CHECK || !Contains(r.cell[col], what)) continue;
+            Select(row, col);
+            return;
+        }
+        row = row >= sNum ? 0 : row + 1;
+    }
+    Tell(STR(@StrNichtGefunden));
+}
+
+/* ---------- Reihe ausfuellen ---------- */
+
+/* Nummer des Wochentags in einer Liste wie StrTage oder NONE */
+static word
+FindDay(const char *s, const char *list)
+{
+    static char t[16];
+    word i;
+
+    for (i = 0; i < 7; i++) {
+        t[0] = 0;
+        AddField(t, list, i);
+        if (!LocalCmpStringsNoCase(s, t, 0)) return i;
+    }
+    return NONE;
+}
+
+/***********************************************************************
+ *              NextValue
+ ***********************************************************************
+ * ZWECK:       Aus dem ersten Wert einer Reihe den n-ten machen.
+ * PARAMETER:   s     Text, wird ersetzt
+ *              type  Art der Spalte
+ *              n     Schritte insgesamt (Minuten, Tage oder Zahl)
+ * VORGEHEN:    Text: "Montag" oder "Mo" zaehlt die Wochentage weiter,
+ *              "Gruppe 1" die Zahl am Ende; alles andere wird wiederholt.
+ ***********************************************************************/
+static void
+NextValue(char *s, byte type, word n)
+{
+    word   y, m, d, t, len;
+    sdword v;
+    const char *list = NULL, *p;
+
+    switch (type) {
+    case T_VALUE:
+        if (!ParseValue(s, &v)) return;
+        s[0] = 0;
+        AddValue(s, v + (sdword) n * 100);
+        return;
+    case T_DATE:
+        if (!ParseDate(s, &y, &m, &d)) return;
+        MoveDate(&y, &m, &d, (sword) n);
+        s[0] = 0;
+        AddDate(s, y, m, d);
+        return;
+    case T_TIME:
+        t = ParseTime(s);
+        if (t == NONE) return;
+        s[0] = 0;
+        AddTime(s, (word) (((dword) t + n) % (24 * 60)));
+        return;
+    case T_TEXT:
+        t = FindDay(s, STR(@StrTage));
+        if (t != NONE) {
+            list = STR(@StrTage);
+        } else {
+            t = FindDay(s, STR(@StrTg));
+            if (t != NONE) list = STR(@StrTg);
+        }
+        if (list) {
+            s[0] = 0;
+            AddField(s, list, (word) (((dword) t + n) % 7));
+            return;
+        }
+        len = strlen(s);
+        while (len && IsDigit(s[len - 1])) len--;
+        if (!s[len] || strlen(s + len) > 4 || len + 6 > CELL_LEN) return;
+        p = s + len;
+        t = ReadNum(&p);
+        s[len] = 0;
+        AddNum(s, t + n, FALSE);
+        return;
+    }
+}
+
+/***********************************************************************
+ *              FillRows
+ ***********************************************************************
+ * ZWECK:       Unter dem gewaehlten Feld eine Reihe fortsetzen.
+ * PARAMETER:   count  so viele Felder
+ *              step   Schrittweite
+ ***********************************************************************/
+static void
+FillRows(word count, word step)
+{
+    static LRow r;
+    static char first[CELL_LEN], t[CELL_LEN];
+    word i, n;
+
+    GetRow(sRow, &r);
+    strcpy(first, r.cell[sCol]);
+    RememberAll();
+    for (i = 1; i <= count; i++) {
+        strcpy(t, first);
+        NextValue(t, sL.col[sCol].type, i * step);
+        n = sRow + i;
+        GetRow(n, &r);                          /* hinter dem Ende: leer */
+        strcpy(r.cell[sCol], t);
+        if (n < sNum) {
+            PutRow(n, &r);
+        } else if (!InsertRow(n, &r)) {
+            Tell(STR(@StrVoll));
+            break;
+        }
+    }
+    Refresh();
+}
+
+/* ---------- Zwischenablage ---------- */
+
+/* neues Textobjekt fuer die Zwischenablage */
+static optr
+NewClipText(void)
+{
+    return TextAllocClipboardObject(ClipboardGetClipboardFile(), 0, 0);
+}
+
+/* das Textobjekt in die Zwischenablage legen */
+static void
+RegisterClip(optr text)
+{
+    VMBlockHandle item;
+
+    item = TextFinishWithClipboardObject(text, TCO_RETURN_TRANSFER_ITEM,
+               HandleToOptr(GeodeGetProcessHandle()), STR(@StrClipName));
+    ClipboardRegisterItem(BlockIDFromFileAndBlock(ClipboardGetClipboardFile(),
+                                                  item), TIF_NORMAL);
+}
+
+/* Text des gewaehlten Feldes kopieren */
+static void
+CopyCell(void)
+{
+    static LRow r;
+    optr text;
+
+    if (!sFile) return;
+    Commit();
+    if (sCol >= sL.nCols) return;
+    GetRow(sRow, &r);
+    if (!r.cell[sCol][0]) return;
+    text = NewClipText();
+    @call text::MSG_VIS_TEXT_REPLACE_ALL_PTR(r.cell[sCol], 0);
+    RegisterClip(text);
+}
+
+/* ganze Liste kopieren, Felder mit Tabulator getrennt: So laesst sie sich
+ * in GeoWrite und GeoCalc einfuegen */
+static void
+CopyAll(void)
+{
+    static LRow r;
+    static char line[MAX_COLS * CELL_LEN + 4];
+    optr text;
+    word i, c;
+
+    if (!sFile) return;
+    Commit();
+    text = NewClipText();
+    for (i = 0; i <= sNum; i++) {
+        line[0] = 0;
+        if (i) GetRow(i - 1, &r);
+        for (c = 0; c < sL.nCols; c++) {
+            if (c) strcat(line, "\t");
+            if (!i) strcat(line, sL.col[c].name);
+            else if (sL.col[c].type == T_COUNT) AddNum(line, i, FALSE);
+            else strcat(line, r.cell[c]);
+        }
+        if (i < sNum) strcat(line, "\r");
+        @call text::MSG_VIS_TEXT_APPEND_PTR(line, 0);
+    }
+    RegisterClip(text);
+}
+
+/***********************************************************************
+ *              PasteText
+ ***********************************************************************
+ * ZWECK:       Text aus der Zwischenablage ab dem gewaehlten Feld
+ *              einsetzen: Tabulator = naechste Spalte, Absatz = naechste
+ *              Zeile. Waehrend der Eingabe kommt nur die erste Zeile an die
+ *              Schreibmarke.
+ * VORGEHEN:    Der Text steht als Huge Array aus einzelnen Zeichen in der
+ *              Zwischenablage. Jedes Mal, wenn ein Feld zu Ende ist, wird
+ *              es in die Zeile r uebernommen, am Absatzende die Zeile in
+ *              die Liste.
+ ***********************************************************************/
+static void
+PasteText(void)
+{
+    static LRow r;
+    static char t[CELL_LEN];
+    ClipboardQueryArgs   q;
+    ClipboardRequestArgs a;
+    TextTransferBlockHeader *tt;
+    VMBlockHandle block;
+    MemHandle mh;
+    dword     pos = 0, total;
+    char     *p, ch;
+    word      size, n = 0, row, col;
+    Boolean   used = FALSE;
+
+    if (!sFile) return;
+    /* noch nichts getippt: wie ohne Eingabe, dann passen auch mehrere
+     * Zeilen hinein */
+    if (sEdit && !sBuf[0]) sEdit = FALSE;
+    ClipboardQueryItem(TIF_NORMAL, &q);
+    if (!q.CQA_numFormats || !ClipboardTestItemFormat(q.CQA_header,
+            FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS, CIF_TEXT))) {
+        ClipboardDoneWithItem(q.CQA_header);
+        RedrawRow(sRow);
+        return;
+    }
+    ClipboardRequestItemFormat(
+        FormatIDFromManufacturerAndType(MANUFACTURER_ID_GEOWORKS, CIF_TEXT),
+        q.CQA_header, &a);
+    tt = VMLock(a.CRA_file, VMCHAIN_GET_VM_BLOCK(a.CRA_data), &mh);
+    block = VMCHAIN_GET_VM_BLOCK(tt->TTBH_text);
+    VMUnlock(mh);
+    total = HugeArrayGetCount(a.CRA_file, block);
+
+    if (!sEdit) RememberAll();
+    row = sRow;
+    col = sCol;
+    GetRow(row, &r);
+    while (pos <= total) {
+        ch = 0;                                 /* 0 = Ende des Textes */
+        if (pos < total) {
+            HugeArrayLock(a.CRA_file, block, pos, (void **) &p, &size);
+            ch = *p;
+            HugeArrayUnlock(p);
+        }
+        pos++;
+        if (ch && ch != '\t' && ch != '\r') {
+            if (sEdit) TypeChar(ch);
+            else if (n + 1 < CELL_LEN && (byte) ch >= ' ') t[n++] = ch;
+            continue;
+        }
+        if (sEdit) break;                       /* nur die erste Zeile */
+        t[n] = 0;
+        if (n && CanEdit(col)) {
+            Normalize(t, sL.col[col].type);
+            strcpy(r.cell[col], t);
+            used = TRUE;
+        }
+        n = 0;
+        if (ch == '\t') {
+            col++;
+            continue;
+        }
+        if (used) {                             /* Absatz: Zeile ist fertig */
+            if (row < sNum) {
+                PutRow(row, &r);
+            } else if (!InsertRow(row, &r)) {
+                Tell(STR(@StrVoll));
+                break;
+            }
+            row++;
+        }
+        used = FALSE;
+        col = sCol;
+        GetRow(row, &r);
+    }
+    ClipboardDoneWithItem(q.CQA_header);
+    if (!sEdit) Refresh();
+}
+
+/* ---------- CSV ---------- */
+
+/* ein Feld in Anfuehrungszeichen, darin enthaltene verdoppelt */
+static void
+AddQuoted(char *d, const char *s)
+{
+    d += strlen(d);
+    *d++ = '"';
+    for (; *s; s++) {
+        if (*s == '"') *d++ = '"';
+        *d++ = *s;
+    }
+    *d++ = '"';
+    *d = 0;
+}
+
+/***********************************************************************
+ *              ExportCsv
+ ***********************************************************************
+ * ZWECK:       Liste als CSV-Datei in den Ordner DOCUMENT schreiben, fuer
+ *              Tabellenprogramme unter Windows: Strichpunkt als
+ *              Trennzeichen, Zeichensatz Windows (Latin 1).
+ * VORGEHEN:    Dateiname sind die ersten acht Buchstaben und Ziffern des
+ *              Titels.
+ ***********************************************************************/
+static void
+ExportCsv(void)
+{
+    static LRow r;
+    static char line[MAX_COLS * CELL_LEN * 2 + 40], name[14], msg[90];
+    FileHandle fh;
+    word       i, c, n = 0;
+    Boolean    ok = TRUE, exists;
+
+    if (!sFile) return;
+    Commit();
+    for (i = 0; sL.title[i] && n < 8; i++) {
+        char ch = sL.title[i];
+
+        if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+        if (IsDigit(ch) || (ch >= 'A' && ch <= 'Z')) name[n++] = ch;
+    }
+    name[n] = 0;
+    if (!n) strcpy(name, "LISTE");
+    strcat(name, ".CSV");
+
+    FilePushDir();
+    FileSetStandardPath(SP_DOCUMENT);
+    FileGetAttributes(name);
+    exists = !ThreadGetError();
+    if (exists && !Ask(STR(@StrFrageDatei))) {
+        FilePopDir();
+        return;
+    }
+    fh = FileCreate(name, FILE_CREATE_TRUNCATE | FCF_NATIVE | FILE_ACCESS_W |
+                    FILE_DENY_RW, 0);
+    if (!fh) {
+        FilePopDir();
+        Tell(STR(@StrExportFehler));
+        return;
+    }
+    for (i = 0; i <= sNum && ok; i++) {
+        line[0] = 0;
+        if (i) GetRow(i - 1, &r);
+        for (c = 0; c < sL.nCols; c++) {
+            if (c) strcat(line, ";");
+            if (i && sL.col[c].type == T_COUNT) AddNum(line, i, FALSE);
+            else AddQuoted(line, i ? r.cell[c] : sL.col[c].name);
+        }
+        strcat(line, "\r\n");
+        n = strlen(line);
+        LocalGeosToCodePage(line, n, CODE_PAGE_LATIN_1, '?');
+        ok = FileWrite(fh, line, n, FALSE) == n;
+    }
+    if (FileClose(fh, FALSE)) ok = FALSE;
+    FilePopDir();
+    if (ok) {
+        strcpy(msg, STR(@StrExportiert));
+        strcat(msg, name);
+        Tell(msg);
+    } else {
+        Tell(STR(@StrExportFehler));
+    }
+}
+
+#pragma code_seg()

@@ -1,0 +1,672 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     glablauf.goh  -  Ablauf: Auswahl, Eingabe, Maus, Tastatur
+ *
+ *  Zwei Zustaende: Ohne Eingabe (sEdit = FALSE) bewegen die Pfeiltasten die
+ *  Auswahl. Tippt man, beginnt die Eingabe in das gewaehlte Feld: Der Text
+ *  steht in sBuf und kommt erst mit Commit() in die Liste.
+ *
+ ***********************************************************************/
+
+/* in glfenster.goh und glbefehl.goh */
+static void ColsOpen(void);
+static void ClearCell(void);
+static void NewRow(void);
+
+#pragma code_seg("LogicCode")
+
+/* ---------- Kleine Helfer ---------- */
+
+/* Rueckfrage mit Ja und Nein; TRUE = Ja */
+static Boolean
+Ask(const char *text)
+{
+    return UserStandardDialog(NULL, NULL, NULL, NULL, (char *) text,
+                              (CDT_QUESTION << CDBF_DIALOG_TYPE_OFFSET) |
+                              (GIT_AFFIRMATION << CDBF_INTERACTION_TYPE_OFFSET))
+           == IC_YES;
+}
+
+/* Hinweis mit OK */
+static void
+Tell(const char *text)
+{
+    UserStandardDialog(NULL, NULL, NULL, NULL, (char *) text,
+                       (CDT_NOTIFICATION << CDBF_DIALOG_TYPE_OFFSET) |
+                       (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
+}
+
+/* ein Bedienelement freigeben oder sperren */
+static void
+Enable(optr o, Boolean on)
+{
+    if (on) @send o::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    else    @send o::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+}
+
+/* Menuepunkte und Knoepfe dem Zustand anpassen. Gemerkt wird, was zuletzt
+ * galt, damit nicht bei jedem Tastendruck Nachrichten verschickt werden. */
+static void
+UpdateButtons(void)
+{
+    static word last = NONE;
+    word now;
+
+    now = (sUndo != U_NONE) | (sRow < sNum ? 2 : 0) |
+          (sRow && sRow < sNum ? 4 : 0) | (sRow + 1 < sNum ? 8 : 0) |
+          (sFile && FindType(T_CHECK) != NONE ? 16 : 0) |
+          (sNum > 1 ? 32 : 0) | (sFile ? 64 : 0);
+    if (now == last) return;
+    last = now;
+    Enable(@LEUndo, now & 1);
+    Enable(@LRDelete, now & 2);
+    Enable(@LRDuplicate, now & 2);
+    Enable(@LRFill, now & 2);
+    Enable(@LBDelete, now & 2);
+    Enable(@LRUp, now & 4);
+    Enable(@LBUp, now & 4);
+    Enable(@LRDown, now & 8);
+    Enable(@LBDown, now & 8);
+    Enable(@LLUncheck, now & 16);
+    Enable(@LLDelDone, (now & 16) && (sL.flags & LF_STRIKE));
+    Enable(@LLSortUp, now & 32);
+    Enable(@LLSortDown, now & 32);
+    Enable(@LBSort, now & 32);
+}
+
+/* Auswahl in den gueltigen Bereich holen */
+static void
+ClampSel(void)
+{
+    if (sRow > sNum) sRow = sNum;
+    if (sRow >= MAX_ROWS) sRow = MAX_ROWS - 1;
+    if (sCol >= sL.nCols) sCol = sL.nCols - 1;
+    if (sEnterCol >= sL.nCols) sEnterCol = sCol;
+}
+
+/* gewaehlte Zeile in den sichtbaren Bereich rollen */
+static void
+ShowSel(void)
+{
+    if (!sFile) return;
+    @send LView::MSG_GEN_VIEW_MAKE_RECT_VISIBLE(0, MRVM_0_PERCENT,
+        0, MRVM_0_PERCENT, sTop[sRow + 1] + 1, 1, sTop[sRow], 0);
+}
+
+/* Es hat sich viel geaendert: alles neu aufteilen und zeichnen */
+static void
+Refresh(void)
+{
+    ClampSel();
+    if (sWin) LayoutRows();
+    SetBounds();
+    UpdateButtons();
+    Redraw();
+    ShowSel();
+}
+
+/* Inhalt der Zeile n ist geaendert: Meist bleibt ihre Hoehe gleich, dann
+ * reicht es, sie und den Kopf (Summe, Haken) neu zu zeichnen. */
+static void
+RowChanged(word n)
+{
+    static LRow r;
+    sword h;
+
+    if (!sWin) return;
+    GetRow(n, &r);
+    curGs = GrCreateState(sWin);
+    ScreenTable();
+    Font(tb.size, FALSE);
+    h = RowHeight(&r);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+    if (n >= sNum || h != (sword) (sTop[n + 1] - sTop[n])) {
+        Refresh();
+        return;
+    }
+    UpdateButtons();
+    RedrawRow(n);
+    RedrawHead();
+}
+
+/* ---------- Eingabe ---------- */
+
+/***********************************************************************
+ *              Commit
+ ***********************************************************************
+ * ZWECK:       Eingabe beenden und in die Liste uebernehmen. Wird vor
+ *              jedem Befehl aufgerufen; ohne Eingabe geschieht nichts.
+ ***********************************************************************/
+static void
+Commit(void)
+{
+    static LRow r;
+
+    if (!sEdit || !sFile) return;
+    sEdit = FALSE;
+    Normalize(sBuf, sL.col[sCol].type);
+    GetRow(sRow, &r);
+    if (!strcmp(r.cell[sCol], sBuf)) {          /* nichts geaendert */
+        RedrawRow(sRow);
+        return;
+    }
+    if (sRow < sNum) {
+        RememberRow(sRow);
+        strcpy(r.cell[sCol], sBuf);
+        PutRow(sRow, &r);
+        RowChanged(sRow);
+    } else {
+        /* in die leere Zeile geschrieben: Sie wird zur richtigen Zeile */
+        strcpy(r.cell[sCol], sBuf);
+        ForgetUndo();
+        if (!InsertRow(sNum, &r)) {
+            Refresh();
+            Tell(STR(@StrVoll));
+            return;
+        }
+        sUIdx = sNum - 1;
+        sUndo = U_INS;
+        Refresh();
+    }
+}
+
+/***********************************************************************
+ *              StoreEdit
+ ***********************************************************************
+ * ZWECK:       Angefangene Eingabe in die Liste uebernehmen, ohne sie zu
+ *              beenden.
+ * AUFGERUFEN:  vor jedem Speichern. GEOS sichert von selbst alle paar
+ *              Minuten, auch mitten im Wort; danach muss man an derselben
+ *              Stelle weiterschreiben koennen.
+ ***********************************************************************/
+static void
+StoreEdit(void)
+{
+    static char keep[CELL_LEN];
+    word cur = sCur;
+
+    if (!sEdit) return;
+    strcpy(keep, sBuf);
+    Commit();
+    strcpy(sBuf, keep);                         /* Commit schreibt "5.1." um */
+    sCur = cur;
+    sEdit = TRUE;
+    RedrawRow(sRow);
+}
+
+/* Eingabe verwerfen */
+static void
+CancelEdit(void)
+{
+    sEdit = FALSE;
+    RedrawRow(sRow);
+}
+
+/***********************************************************************
+ *              StartEdit
+ ***********************************************************************
+ * ZWECK:       Eingabe in das gewaehlte Feld beginnen.
+ * PARAMETER:   ch  erstes Zeichen, ersetzt den alten Text;
+ *                  0: alten Text weiterbearbeiten
+ ***********************************************************************/
+static void
+StartEdit(char ch)
+{
+    static LRow r;
+    MemHandle   mh;
+
+    if (!CanEdit(sCol) || sL.col[sCol].type == T_CHECK || sRow >= MAX_ROWS) return;
+    if (ch) {
+        sBuf[0] = ch;
+        sBuf[1] = 0;
+    } else {
+        GetRow(sRow, &r);
+        strcpy(sBuf, r.cell[sCol]);
+    }
+    sCur = strlen(sBuf);
+    sEdit = TRUE;
+    /* Datei schon jetzt als geaendert melden, sonst fragt GEOS beim
+     * Schliessen nicht nach dem Speichern */
+    VMLock(sFile, VMGetMapBlock(sFile), &mh);
+    VMDirty(mh);
+    VMUnlock(mh);
+    RedrawRow(sRow);
+    ShowSel();
+}
+
+/* ein anderes Feld waehlen */
+static void
+Select(word row, word col)
+{
+    word old;
+
+    Commit();
+    old = sRow;
+    sRow = row;
+    sCol = col;
+    ClampSel();
+    if (old != sRow) RedrawRow(old);
+    RedrawRow(sRow);
+    ShowSel();
+    UpdateButtons();
+}
+
+/* Haken im gewaehlten Feld setzen oder loeschen */
+static void
+ToggleCheck(void)
+{
+    static LRow r;
+
+    if (sCol >= sL.nCols || sL.col[sCol].type != T_CHECK || sRow >= sNum) return;
+    RememberRow(sRow);
+    GetRow(sRow, &r);
+    strcpy(r.cell[sCol], r.cell[sCol][0] ? "" : "x");
+    PutRow(sRow, &r);
+    RowChanged(sRow);
+}
+
+/* Tabulator: naechstes oder voriges Feld, in das man etwas schreiben kann;
+ * am Ende der Zeile geht es in der naechsten weiter */
+static void
+Step(sword dir)
+{
+    word row, col, i;
+
+    Commit();
+    row = sRow;
+    col = sCol;
+    for (i = 0; i < MAX_COLS + 1; i++) {
+        if (dir > 0) {
+            if (++col >= sL.nCols) {
+                if (row >= sNum) return;
+                row++;
+                col = 0;
+            }
+        } else {
+            if (col == 0) {
+                if (!row) return;
+                row--;
+                col = sL.nCols;
+            }
+            col--;
+        }
+        if (CanEdit(col)) break;
+    }
+    Select(row, col);
+}
+
+/* ---------- Maus ---------- */
+
+/* Zeile an der Hoehe y oder NONE */
+static word
+RowAt(sword y)
+{
+    word lo = 0, hi = sNum, mid;
+
+    if (y < 0 || y >= (sword) sTop[sNum + 1]) return NONE;
+    while (lo < hi) {                           /* binaer, sTop ist sortiert */
+        mid = (lo + hi + 1) / 2;
+        if ((sword) sTop[mid] <= y) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+/***********************************************************************
+ *              HandleClick
+ ***********************************************************************
+ * ZWECK:       Mausklick auswerten.
+ * PARAMETER:   x, y  Stelle; y < 0 liegt im Kopf (siehe gliste.goc)
+ *              dbl   zweiter Klick eines Doppelklicks
+ * VORGEHEN:    Kopf: am Rand einer Spalte beginnt das Ziehen, Doppelklick
+ *              auf den Titel oder eine Spalte oeffnet den Dialog dazu.
+ *              Zeilen: Feld waehlen, Kaestchen abhaken, Doppelklick oder
+ *              ein Klick auf das gewaehlte Feld beginnt die Eingabe.
+ ***********************************************************************/
+static void
+HandleClick(sword x, sword y, Boolean dbl)
+{
+    word row, col;
+    Boolean same;
+
+    ScreenTable();
+    if (y < 0) {
+        if (y < -COLS_H) {                      /* Titelleiste */
+            if (dbl) @send process::MSG_LP_SETUP_OPEN();
+            return;
+        }
+        Commit();
+        for (col = 0; col + 1 < sL.nCols; col++) {
+            if (x >= ColX(col + 1) - 3 && x <= ColX(col + 1) + 3) {
+                RememberAll();
+                sDrag = col;
+                return;
+            }
+        }
+        for (col = 0; col + 1 < sL.nCols && x >= ColX(col + 1); col++) ;
+        Select(sRow, col);
+        sEnterCol = CanEdit(col) ? col : sEnterCol;
+        if (dbl) @send process::MSG_LP_COLS_OPEN();
+        return;
+    }
+    row = RowAt(y);
+    if (row == NONE || x >= sW) return;
+    for (col = 0; col + 1 < sL.nCols && x >= ColX(col + 1); col++) ;
+    if (sEdit && row == sRow && col == sCol) return;
+    same = row == sRow && col == sCol;
+    Select(row, col);
+    /* Wurde eben erst eine Eingabe uebernommen, kann die Zeile hoeher
+     * geworden sein; gewaehlt ist trotzdem die, die man getroffen hat. */
+    if (CanEdit(col) && sL.col[col].type != T_CHECK) sEnterCol = col;
+    if (sL.col[sCol].type == T_CHECK) ToggleCheck();
+    else if (dbl || same) StartEdit(0);
+}
+
+/***********************************************************************
+ *              DragColumn
+ ***********************************************************************
+ * ZWECK:       Rechten Rand der Spalte sDrag auf x ziehen.
+ * VORGEHEN:    Die Breite wandert nur zwischen dieser und der naechsten
+ *              Spalte hin und her, alle anderen bleiben stehen. Waehrend
+ *              des Ziehens wird nur der Kopf neu gezeichnet.
+ ***********************************************************************/
+static void
+DragColumn(sword x)
+{
+    word  both, left;
+    sword x1 = ColX(sDrag);
+
+    both = sL.col[sDrag].width + sL.col[sDrag + 1].width;
+    if (x < x1) x = x1;
+    left = (word) ((sdword) (x - x1) * tb.sumW / tb.w);
+    if (left < 3) left = 3;
+    if (left + 3 > both) left = both - 3;
+    if (both < 6 || left == sL.col[sDrag].width) return;
+    sL.col[sDrag].width = (byte) left;
+    sL.col[sDrag + 1].width = (byte) (both - left);
+    RedrawHead();
+}
+
+static void
+EndDrag(void)
+{
+    sDrag = NONE;
+    if (!sFile) return;
+    SaveHead();
+    Refresh();
+}
+
+/* ---------- Tastatur ---------- */
+
+/* Taste waehrend der Eingabe; TRUE = verbraucht */
+static Boolean
+EditKey(word ch)
+{
+    word len = strlen(sBuf);
+
+    switch ((byte) ch) {
+    case VC_ESCAPE:
+        CancelEdit();
+        return TRUE;
+    case VC_BACKSPACE:
+        if (!sCur) return TRUE;
+        sCur--;
+        /* weiter wie Entf */
+    case VC_DEL:
+        if (sCur < len) memmove(sBuf + sCur, sBuf + sCur + 1, len - sCur);
+        break;
+    case VC_LEFT:
+        if (sCur) sCur--;
+        break;
+    case VC_RIGHT:
+        if (sCur < len) sCur++;
+        break;
+    case VC_HOME:
+        sCur = 0;
+        break;
+    case VC_END:
+        sCur = len;
+        break;
+    default:
+        return FALSE;                           /* siehe HandleKey */
+    }
+    RedrawRow(sRow);
+    return TRUE;
+}
+
+/* ein Zeichen tippen */
+static Boolean
+TypeChar(char ch)
+{
+    word len;
+
+    if (!sEdit) {
+        if (sL.col[sCol].type == T_CHECK) {
+            if (ch != ' ' && ch != 'x' && ch != 'X') return FALSE;
+            ToggleCheck();
+            return TRUE;
+        }
+        StartEdit(ch);
+        return sEdit;
+    }
+    len = strlen(sBuf);
+    if (len + 1 >= CELL_LEN) return TRUE;       /* Feld ist voll */
+    memmove(sBuf + sCur + 1, sBuf + sCur, len - sCur + 1);
+    sBuf[sCur++] = ch;
+    RedrawRow(sRow);
+    return TRUE;
+}
+
+/***********************************************************************
+ *              HandleKey
+ ***********************************************************************
+ * ZWECK:       Taste auswerten.
+ * AUFGERUFEN:  MSG_META_KBD_CHAR
+ * PARAMETER:   ch     Zeichen, im oberen Byte die Zeichenklasse
+ *              shift  Umschalttaste gedrueckt
+ * RUECKGABE:   TRUE, wenn die Taste verbraucht ist; sonst geht sie an die
+ *              Ansicht zurueck, damit Menuekuerzel weiter funktionieren
+ ***********************************************************************/
+static Boolean
+HandleKey(word ch, Boolean shift)
+{
+    word page;
+
+    if ((ch >> 8) != CS_CONTROL) {
+        if ((ch >> 8) || (byte) ch < ' ') return FALSE;
+        return TypeChar((char) ch);
+    }
+    if (sEdit && EditKey(ch)) return TRUE;
+    switch ((byte) ch) {
+    case VC_ENTER:
+        /* Eingabe fertig: eine Zeile tiefer, in die Spalte, in der die
+         * Zeile begonnen wurde. So schreibt man schnell untereinander. */
+        if (sEdit) Select(sRow + 1, sEnterCol);
+        else if (sL.col[sCol].type == T_CHECK) ToggleCheck();
+        else StartEdit(0);
+        return TRUE;
+    case VC_TAB:
+        Step(shift ? -1 : 1);
+        return TRUE;
+    case VC_F2:
+        if (!sEdit) StartEdit(0);
+        return TRUE;
+    case VC_F1:
+        @send LPrimary::MSG_META_BRING_UP_HELP();
+        return TRUE;
+    case VC_UP:
+        if (sRow) Select(sRow - 1, sCol);
+        else Commit();
+        return TRUE;
+    case VC_DOWN:
+        Select(sRow + 1, sCol);
+        return TRUE;
+    case VC_LEFT:
+        if (sCol) Select(sRow, sCol - 1);
+        if (CanEdit(sCol)) sEnterCol = sCol;
+        return TRUE;
+    case VC_RIGHT:
+        if (sCol + 1 < sL.nCols) Select(sRow, sCol + 1);
+        if (CanEdit(sCol)) sEnterCol = sCol;
+        return TRUE;
+    case VC_HOME:
+        Select(0, sCol);
+        return TRUE;
+    case VC_END:
+        Select(sNum, sCol);
+        return TRUE;
+    case VC_PREVIOUS:                           /* Bild auf */
+    case VC_NEXT:                               /* Bild ab */
+        page = sH / tb.rowH;
+        if ((byte) ch == VC_NEXT) Select(sRow + page, sCol);
+        else Select(sRow > page ? sRow - page : 0, sCol);
+        return TRUE;
+    case VC_DEL:
+    case VC_BACKSPACE:
+        ClearCell();
+        return TRUE;
+    case VC_INS:
+        NewRow();
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* ---------- Erinnerung ---------- */
+
+/* Bezeichnung einer Zeile: der Text der ersten Textspalte */
+static void
+AddRowName(char *t, const LRow *r)
+{
+    word c = FindType(T_TEXT);
+
+    if (c != NONE) strcat(t, r->cell[c]);
+}
+
+/* faelliges Datum einer Zeile, 0 = keins oder schon abgehakt */
+static dword
+DueDate(const LRow *r)
+{
+    word c = DueCol(), y, m, d;
+
+    if (c == NONE || RowDone(r) || !ParseDate(r->cell[c], &y, &m, &d)) return 0;
+    return DateKey(y, m, d);
+}
+
+/***********************************************************************
+ *              ShowDue
+ ***********************************************************************
+ * ZWECK:       Zeigen, was ueberfaellig und was heute faellig ist.
+ * PARAMETER:   always  TRUE: auch melden, wenn nichts faellig ist
+ ***********************************************************************/
+static void
+ShowDue(Boolean always)
+{
+    static LRow r;
+    static char t[420];
+    word   i, pass, n = 0, tc = FindType(T_TIME);
+    dword  key;
+
+    if (DueCol() == NONE) {
+        if (always) Tell(STR(@StrKeinDatum));
+        return;
+    }
+    ReadClock();
+    t[0] = 0;
+    for (pass = 0; pass < 2; pass++) {          /* erst Ueberfaelliges */
+        for (i = 0; i < sNum; i++) {
+            GetRow(i, &r);
+            key = DueDate(&r);
+            if (!key || (pass ? key != sToday : key >= sToday)) continue;
+            if (++n > 4) continue;              /* so viele passen ins Fenster */
+            if (t[0]) strcat(t, "\r");
+            strcat(t, pass ? STR(@StrHeuteFaellig) : STR(@StrUeber));
+            if (pass && tc != NONE && r.cell[tc][0]) {
+                strcat(t, r.cell[tc]);
+                strcat(t, "  ");
+            }
+            AddRowName(t, &r);
+        }
+    }
+    if (n > 4) {
+        strcat(t, "\r... ");
+        strcat(t, STR(@StrWeitere));
+        strcat(t, " ");
+        AddNum(t, n - 4, FALSE);
+    }
+    if (n) Tell(t);
+    else if (always) Tell(STR(@StrNichtsFaellig));
+}
+
+/* Uhr (neu) stellen: ein einzelnes Ereignis nach REMIND_TICKS */
+static void
+StartClock(void)
+{
+    sTimer = TimerStart(TIMER_EVENT_ONE_SHOT, HandleToOptr(GeodeGetProcessHandle()),
+                        REMIND_TICKS, MSG_LP_TICK, 0, &sTimerId);
+}
+
+/***********************************************************************
+ *              Tick
+ ***********************************************************************
+ * ZWECK:       Nachsehen, ob seit dem letzten Mal eine Uhrzeit von heute
+ *              erreicht wurde, und dann erinnern.
+ * AUFGERUFEN:  MSG_LP_TICK, alle 15 Sekunden
+ * VORGEHEN:    sLastMin ist die Minute, bis zu der schon erinnert wurde.
+ *              Die Uhr wird erst nach den Meldungen neu gestellt, damit
+ *              sich bei offenem Fenster keine Ereignisse stauen.
+ ***********************************************************************/
+static void
+Tick(void)
+{
+    static LRow r;
+    static char t[180];
+    dword  day = sToday;
+    word   i, tc, cc;
+    sword  now, last, min;
+
+    if (!sTimer) return;                        /* Programm endet gerade */
+    ReadClock();
+    now = (sword) NowMinutes();
+    last = sLastMin;
+    sLastMin = now;
+    if (day != sToday) {                        /* Mitternacht */
+        last = -1;
+        Redraw();
+    }
+    tc = FindType(T_TIME);
+    if (sFile && !sEdit && now > last && (sL.flags & LF_REMIND) &&
+        tc != NONE && DueCol() != NONE) {
+        for (i = 0; sFile && i < sNum; i++) {
+            GetRow(i, &r);
+            min = (sword) ParseTime(r.cell[tc]);    /* NONE = -1 */
+            if (min < 0 || min <= last || min > now) continue;
+            if (DueDate(&r) != sToday) continue;
+            t[0] = 0;
+            strcat(t, STR(@StrErinnern));
+            AddTime(t, (word) min);
+            strcat(t, "\r");
+            AddRowName(t, &r);
+            UserStandardSound(SST_NOTIFY);
+            cc = FindType(T_CHECK);
+            if (cc == NONE || !(sL.flags & LF_STRIKE)) {
+                Tell(t);
+                continue;
+            }
+            strcat(t, "\r\r");
+            strcat(t, STR(@StrAbhaken));
+            if (!Ask(t)) continue;
+            RememberRow(i);
+            strcpy(r.cell[cc], "x");
+            PutRow(i, &r);
+            RowChanged(i);
+        }
+    } else if (sEdit) {
+        sLastMin = last;                        /* beim Tippen nicht stoeren */
+    }
+    StartClock();
+}
+
+#pragma code_seg()

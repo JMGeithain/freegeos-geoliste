@@ -1,0 +1,375 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     gldialog.goh  -  Dialoge
+ *
+ *  Hier stehen nur die Objekte. Gefuellt und ausgelesen werden sie vom
+ *  Prozess in glfenster.goh.
+ *
+ ***********************************************************************/
+
+@start DialogUI;
+
+/* ---------- Info, wie bei Rechner, Metronom und Stundenplan ---------- */
+
+@object GenInteractionClass LAboutDialog = {
+    GI_visMoniker = "Info \237ber GeoListe";
+    GI_comp = @LAboutLine1, @LAboutLine2, @LAboutLogoGlyph,
+              @LAboutLine4, @LAboutLine5, @LAboutLine6, @LAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenGlyphClass LAboutLine1 = { GI_visMoniker = "GeoListe"; }
+@object GenGlyphClass LAboutLine2 = { GI_visMoniker = "Version 1.1"; }
+@object GenGlyphClass LAboutLogoGlyph = { GI_visMoniker = list { @LAboutLogo }; }
+@object GenGlyphClass LAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
+@object GenGlyphClass LAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
+@object GenGlyphClass LAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
+/* VMO_CANCEL: auch Esc schliesst das Fenster */
+@object GenTriggerClass LAboutOK = {
+    GI_visMoniker = @VMO_CANCEL, "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Vorlage waehlen ---------- */
+
+/* Kommt bei jeder neuen Liste von selbst. GIT_MULTIPLE_RESPONSE heisst: Die
+ * Knoepfe in der Antwortleiste stehen hier, GEOS fuegt keine eigenen an. */
+@object GenInteractionClass LTemplDialog = {
+    GI_visMoniker = "Vorlage w\212hlen";
+    GI_comp = @LTeList, @LTeOK, @LTeCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+    ATTR_GEN_HELP_CONTEXT = "Vorlagen";     /* Seite der Hilfe */
+}
+@object GenDynamicListClass LTeList = {
+    GIGI_selection = 0;
+    GDLI_queryMsg = MSG_LP_TEMPL_QUERY;
+    GIGI_destination = process;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 34, SST_LINES_OF_TEXT | 14, 14 };
+    HINT_DEFAULT_FOCUS;
+}
+@object GenTriggerClass LTeOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_TEMPL_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass LTeCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Liste einrichten ---------- */
+
+@object GenInteractionClass LSetupDialog = {
+    GI_visMoniker = "Liste einrichten";
+    GI_comp = @LSeTexts, @LSeLook, @LSeFlags, @LSeOK, @LSeCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+    ATTR_GEN_HELP_CONTEXT = "Einrichten";     /* Seite der Hilfe */
+}
+@object GenInteractionClass LSeTexts = {
+    GI_comp = @LSeTitle, @LSeNote;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_CENTER_CHILDREN_ON_MONIKERS;
+}
+@object GenTextClass LSeTitle = {
+    GI_visMoniker = "\206berschrift:";
+    GTXI_text = "";
+    GTXI_maxLength = TITLE_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 44, 0, 0 };
+}
+@object GenTextClass LSeNote = {
+    GI_visMoniker = "Zusatz darunter:";
+    GTXI_text = "";
+    GTXI_maxLength = NOTE_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 44, 0, 0 };
+}
+@object GenInteractionClass LSeLook = {
+    GI_comp = @LSeColor, @LSeSize, @LSePaper;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+/* Farbfelder in der Reihenfolge von sSchemes (glbild.goh) */
+@object GenItemGroupClass LSeColor = {
+    GI_visMoniker = "Farbe:";
+    GI_comp = @LSeC0, @LSeC1, @LSeC2, @LSeC3, @LSeC4, @LSeC5, @LSeC6, @LSeC7;
+    GIGI_selection = 0;
+    HINT_ITEM_GROUP_TOOLBOX_STYLE;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_WRAP_AFTER_CHILD_COUNT = 4;
+    HINT_PLACE_MONIKER_ABOVE;
+}
+@object GenItemClass LSeC0 = { GI_visMoniker = list { @LMonC0 }; GII_identifier = 0; }
+@visMoniker LMonC0 = {        /* Blau */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(38, 84, 160), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC1 = { GI_visMoniker = list { @LMonC1 }; GII_identifier = 1; }
+@visMoniker LMonC1 = {        /* Rot */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(196, 60, 40), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC2 = { GI_visMoniker = list { @LMonC2 }; GII_identifier = 2; }
+@visMoniker LMonC2 = {        /* Gruen */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(30, 120, 60), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC3 = { GI_visMoniker = list { @LMonC3 }; GII_identifier = 3; }
+@visMoniker LMonC3 = {        /* Tuerkis */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(10, 124, 130), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC4 = { GI_visMoniker = list { @LMonC4 }; GII_identifier = 4; }
+@visMoniker LMonC4 = {        /* Braun */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(146, 94, 30), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC5 = { GI_visMoniker = list { @LMonC5 }; GII_identifier = 5; }
+@visMoniker LMonC5 = {        /* Violett */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(124, 56, 150), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC6 = { GI_visMoniker = list { @LMonC6 }; GII_identifier = 6; }
+@visMoniker LMonC6 = {        /* Grau */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(70, 78, 92), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass LSeC7 = { GI_visMoniker = list { @LMonC7 }; GII_identifier = 7; }
+@visMoniker LMonC7 = {        /* Schwarz */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(30, 30, 34), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemGroupClass LSeSize = {
+    GI_visMoniker = "Zeilenh\232he:";
+    GI_comp = @LSeS0, @LSeS1, @LSeS2;
+    GIGI_selection = 0;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_PLACE_MONIKER_ABOVE;
+}
+@object GenItemClass LSeS0 = { GI_visMoniker = "normal"; GII_identifier = 0; }
+@object GenItemClass LSeS1 = { GI_visMoniker = "gr\232\247er"; GII_identifier = 1; }
+@object GenItemClass LSeS2 = { GI_visMoniker = "zum Ausf\237llen"; GII_identifier = 2; }
+@object GenItemGroupClass LSePaper = {
+    GI_visMoniker = "Blatt A4:";
+    GI_comp = @LSeP0, @LSeP1;
+    GIGI_selection = 0;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_PLACE_MONIKER_ABOVE;
+}
+@object GenItemClass LSeP0 = { GI_visMoniker = "hoch"; GII_identifier = 0; }
+@object GenItemClass LSeP1 = { GI_visMoniker = "quer"; GII_identifier = 1; }
+@object GenBooleanGroupClass LSeFlags = {
+    GI_comp = @LSeF0, @LSeF1, @LSeF2, @LSeF3, @LSeF4, @LSeF5;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenBooleanClass LSeF0 = { GI_visMoniker = "Beim Drucken das Blatt mit leeren Zeilen f\237llen"; GBI_identifier = LF_BLANK; }
+@object GenBooleanClass LSeF1 = { GI_visMoniker = "Heutiges Datum mitdrucken"; GBI_identifier = LF_DATE; }
+@object GenBooleanClass LSeF2 = { GI_visMoniker = "Zahlenspalten zusammenz\212hlen"; GBI_identifier = LF_SUM; }
+@object GenBooleanClass LSeF3 = { GI_visMoniker = "Abgehaktes durchstreichen"; GBI_identifier = LF_STRIKE; }
+@object GenBooleanClass LSeF4 = { GI_visMoniker = "An f\212llige Termine erinnern"; GBI_identifier = LF_REMIND; }
+@object GenBooleanClass LSeF5 = { GI_visMoniker = "Jede zweite Zeile t\232nen"; GBI_identifier = LF_ZEBRA; }
+@object GenTriggerClass LSeOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_SETUP_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass LSeCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Spalten ---------- */
+
+/* Alles wirkt sofort und laesst sich mit "Rueckgaengig" zuruecknehmen.
+ * Links die Liste aller Spalten (ihre Zeilen liefert ColsQuery), rechts die
+ * Angaben zur gewaehlten. */
+@object GenInteractionClass LColsDialog = {
+    GI_visMoniker = "Spalten";
+    GI_comp = @LCoMain, @LCoClose;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+    ATTR_GEN_HELP_CONTEXT = "Spalten";     /* Seite der Hilfe */
+}
+@object GenInteractionClass LCoMain = {
+    GI_comp = @LCoLeftSide, @LCoRightSide;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenInteractionClass LCoLeftSide = {
+    GI_comp = @LCoList, @LCoMove, @LCoEdit;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenDynamicListClass LCoList = {
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_LP_COLS_SELECT;
+    GDLI_queryMsg = MSG_LP_COLS_QUERY;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 32, SST_LINES_OF_TEXT | 10, 10 };
+}
+@object GenInteractionClass LCoMove = {
+    GI_comp = @LCoLeft, @LCoRight;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass LCoLeft = {
+    GI_visMoniker = "Nach links";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_LEFT;
+}
+@object GenTriggerClass LCoRight = {
+    GI_visMoniker = "Nach rechts";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_RIGHT;
+}
+@object GenInteractionClass LCoEdit = {
+    GI_comp = @LCoNew, @LCoDelete;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass LCoNew = {
+    GI_visMoniker = "Neue Spalte";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_NEW;
+}
+@object GenTriggerClass LCoDelete = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_DELETE;
+}
+@object GenInteractionClass LCoRightSide = {
+    GI_visMoniker = "Gew\212hlte Spalte";
+    GI_comp = @LCoName, @LCoType, @LCoWidth;
+    HINT_DRAW_IN_BOX;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenTextClass LCoName = {
+    GI_visMoniker = "Name:";
+    GTXI_text = "";
+    GTXI_maxLength = NAME_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 20, 0, 0 };
+}
+/* Reihenfolge wie T_... in gliste.goc */
+@object GenItemGroupClass LCoType = {
+    GI_visMoniker = "Art:";
+    GI_comp = @LCoT0, @LCoT1, @LCoT2, @LCoT3, @LCoT4, @LCoT5, @LCoT6;
+    GIGI_selection = T_TEXT;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_PLACE_MONIKER_ABOVE;
+}
+@object GenItemClass LCoT0 = { GI_visMoniker = "Text"; GII_identifier = T_TEXT; }
+@object GenItemClass LCoT1 = { GI_visMoniker = "K\212stchen zum Abhaken"; GII_identifier = T_CHECK; }
+@object GenItemClass LCoT2 = { GI_visMoniker = "Laufende Nummer"; GII_identifier = T_COUNT; }
+@object GenItemClass LCoT3 = { GI_visMoniker = "Zahl oder Preis"; GII_identifier = T_VALUE; }
+@object GenItemClass LCoT4 = { GI_visMoniker = "Datum"; GII_identifier = T_DATE; }
+@object GenItemClass LCoT5 = { GI_visMoniker = "Uhrzeit"; GII_identifier = T_TIME; }
+@object GenItemClass LCoT6 = { GI_visMoniker = "Zum Ausf\237llen (Unterschrift)"; GII_identifier = T_SIGN; }
+@object GenValueClass LCoWidth = {
+    GI_visMoniker = "Breite:";
+    GVLI_minimum = MakeWWFixed(3);
+    GVLI_maximum = MakeWWFixed(99);
+    GVLI_value = MakeWWFixed(20);
+    GVLI_increment = MakeWWFixed(2);
+}
+@object GenTriggerClass LCoClose = {
+    GI_visMoniker = @VMO_CANCEL, "Fertig";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_COLS_CLOSE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Reihe ausfuellen ---------- */
+
+@object GenInteractionClass LFillDialog = {
+    GI_visMoniker = "Reihe ausf\237llen";
+    GI_comp = @LFiHelp1, @LFiHelp2, @LFiCount, @LFiStep, @LFiOK, @LFiCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+    ATTR_GEN_HELP_CONTEXT = "Reihe";     /* Seite der Hilfe */
+}
+@object GenGlyphClass LFiHelp1 = { GI_visMoniker = "Setzt das gew\212hlte Feld nach unten fort:"; }
+@object GenGlyphClass LFiHelp2 = { GI_visMoniker = "Uhrzeit, Datum, Zahl, Wochentag, \343Gruppe 1\322 ..."; }
+@object GenValueClass LFiCount = {
+    GI_visMoniker = "Wie viele Felder:";
+    GVLI_minimum = MakeWWFixed(1);
+    GVLI_maximum = MakeWWFixed(MAX_FILL);
+    GVLI_value = MakeWWFixed(6);
+    HINT_DEFAULT_FOCUS;
+    GVLI_increment = MakeWWFixed(1);
+}
+@object GenValueClass LFiStep = {
+    GI_visMoniker = "Schritt (Minuten, Tage oder Zahl):";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(150);
+    GVLI_value = MakeWWFixed(1);
+    GVLI_increment = MakeWWFixed(1);
+}
+@object GenTriggerClass LFiOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_FILL_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass LFiCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Suchen ---------- */
+
+@object GenInteractionClass LFindDialog = {
+    GI_visMoniker = "Suchen";
+    GI_comp = @LFdText, @LFdNext, @LFdClose;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenTextClass LFdText = {
+    GI_visMoniker = "Text:";
+    GTXI_text = "";
+    GTXI_maxLength = CELL_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 30, 0, 0 };
+}
+@object GenTriggerClass LFdNext = {
+    GI_visMoniker = "Weitersuchen";
+    GTI_destination = process;  GTI_actionMsg = MSG_LP_FIND_NEXT;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass LFdClose = {
+    GI_visMoniker = @VMO_CANCEL, "Schlie\247en";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+@end DialogUI;

@@ -1,0 +1,194 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     gldruck.goh  -  die Druckseiten
+ *
+ *  A4 hoch oder quer, 1 Einheit = 1 Punkt = 1/72 Zoll. Gezeichnet wird mit
+ *  den Funktionen aus glbild.goh in curGs.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("PrintCode")
+
+#define PRT_L        42             /* Satzspiegel; links Platz zum Lochen */
+#define PRT_R        28
+#define PRT_T        32
+#define PRT_B        44
+
+/***********************************************************************
+ *              PrintHead
+ ***********************************************************************
+ * ZWECK:       Titel, Zusatz und Datum oben auf ein Blatt.
+ * PARAMETER:   pw    Breite des Blattes
+ *              draw  FALSE: nur messen
+ * RUECKGABE:   y, ab dem die Tabelle beginnt
+ ***********************************************************************/
+static sword
+PrintHead(sword pw, Boolean draw)
+{
+    static char t[32];
+    sword y = PRT_T, w = pw - PRT_L - PRT_R, rw = 0;
+    word  lines;
+
+    if (sL.flags & LF_DATE) {
+        t[0] = 0;
+        strcat(t, STR(@StrStand));
+        AddDate(t, sYear, sMonth, sDay);
+        Font(10, FALSE);
+        rw = Width(t, 0) + 12;
+        PText(&cGray);
+        if (draw) TextRight(t, pw - PRT_R, y + 9);
+    }
+    if (sL.title[0]) {
+        Font(20, TRUE);
+        PText(sColor ? Scheme(0) : &cBlack);
+        if (draw) TextFit(sL.title, PRT_L, y, w - rw);
+        y += 28;
+    } else if (rw) {
+        y += 24;
+    }
+    if (sL.note[0]) {
+        Font(12, FALSE);
+        PText(&cBlack);
+        tb.lh = LineH(12);
+        lines = CountLines(sL.note, w);
+        if (draw) DrawLines(sL.note, PRT_L, y, w, MAX_LINES);
+        y += (sword) lines * tb.lh + 5;
+    }
+    return y;
+}
+
+/* Seitenzahl und Programmname unten */
+static void
+PrintFoot(sword pw, sword ph, word page, word pages)
+{
+    static char t[32];
+
+    Font(8, FALSE);
+    PText(&cGray);
+    OutText(PRT_L, ph - PRT_B + 12, STR(@StrFuss), 0);
+    if (pages < 2) return;
+    t[0] = 0;
+    strcat(t, STR(@StrSeite));
+    AddNum(t, page, FALSE);
+    strcat(t, STR(@StrVon));
+    AddNum(t, pages, FALSE);
+    TextRight(t, pw - PRT_R, ph - PRT_B + 12);
+}
+
+/* Zeile mit den Summen aller Zahlenspalten */
+static void
+PrintSum(sword y, sword h)
+{
+    static sdword sum[MAX_COLS];
+    static char   t[24];
+    word    c, done;
+    sword   ty = y + (h - tb.lh) / 2 + 1;
+    Boolean label = FALSE;
+
+    Totals(sum, &done);
+    Fill(sColor ? Scheme(1) : &cWhite, tb.x, y, tb.x + tb.w, y + h);
+    PLine(&cGrid);
+    GrDrawRect(curGs, tb.x, y, tb.x + tb.w, y + h);
+    Font(tb.size, TRUE);
+    PText(&cBlack);
+    for (c = 0; c < sL.nCols; c++) {
+        if (sL.col[c].type == T_VALUE) {
+            t[0] = 0;
+            AddValue(t, sum[c]);
+            TextRight(t, ColX(c + 1) - 5, ty);
+        } else if (!label && sL.col[c].type == T_TEXT) {
+            OutText(ColX(c) + 5, ty, STR(@StrSumme), 0);
+            label = TRUE;
+        }
+    }
+}
+
+/***********************************************************************
+ *              PrintList
+ ***********************************************************************
+ * ZWECK:       Alle Seiten drucken oder zaehlen.
+ * PARAMETER:   pages  Zahl der Seiten; 0: nur zaehlen, nichts zeichnen
+ *              extra  zusaetzliche Blaetter mit leeren Zeilen
+ *              open   abgehakte Zeilen weglassen
+ * RUECKGABE:   Zahl der Seiten
+ * VORGEHEN:    Zeile fuer Zeile nach unten; passt die naechste nicht mehr,
+ *              beginnt ein neues Blatt mit Titel und Spaltenkoepfen. Mit
+ *              LF_BLANK wird der Rest des letzten Blattes mit leeren Zeilen
+ *              gefuellt, die laufende Nummer zaehlt dabei weiter.
+ ***********************************************************************/
+static word
+PrintList(word pages, word extra, Boolean open)
+{
+    static LRow r;
+    Boolean draw = pages != 0, blank = (sL.flags & LF_BLANK) != 0;
+    Boolean sum = (sL.flags & LF_SUM) && FindType(T_VALUE) != NONE && sNum;
+    sword   pw = (sL.flags & LF_LAND) ? PAGE_L : PAGE_S;
+    sword   ph = (sL.flags & LF_LAND) ? PAGE_S : PAGE_L;
+    sword   bottom = ph - PRT_B, y, h, headH, sumH;
+    word    i = 0, n = 0, page = 0;
+
+    for (;;) {                                  /* ein Durchlauf je Blatt */
+        page++;
+        if (draw) GrSaveState(curGs);
+        GrSetLineWidth(curGs, 0x8000L);         /* 0,5 Punkt */
+        y = PrintHead(pw, draw);
+
+        tb.x = PRT_L;
+        tb.w = pw - PRT_L - PRT_R;
+        tb.size = sL.size == 2 ? 12 : sL.size == 1 ? 11 : 10;
+        tb.lh = LineH(tb.size);
+        tb.rowH = sL.size == 2 ? 34 : sL.size == 1 ? 24 : 18;
+        SumWidths();
+        headH = tb.lh + 8;
+        sumH = tb.lh + 8;
+        if (draw) DrawColHeads(y, headH);
+        y += headH;
+
+        /* die Zeilen der Liste */
+        Font(tb.size, FALSE);
+        while (i < sNum) {
+            GetRow(i, &r);
+            if (open && RowDone(&r)) {
+                i++;
+                continue;
+            }
+            h = RowHeight(&r);
+            if (y + h > bottom) break;
+            if (draw) DrawRow(&r, n, y, h);
+            y += h;
+            i++;
+            n++;
+        }
+        if (i >= sNum) {
+            /* Liste zu Ende: Summe, dann leere Zeilen */
+            if (sum && y + sumH > bottom) {
+                /* Summe allein auf das naechste Blatt */
+            } else {
+                if (sum) {
+                    if (draw) PrintSum(y, sumH);
+                    y += sumH;
+                    sum = FALSE;
+                }
+                if (blank) {
+                    while (y + tb.rowH <= bottom) {
+                        if (draw) DrawRow(NULL, n, y, tb.rowH);
+                        y += tb.rowH;
+                        n++;
+                    }
+                }
+            }
+        }
+        if (draw) {
+            PrintFoot(pw, ph, page, pages);
+            GrRestoreState(curGs);
+            GrNewPage(curGs, PEC_FORM_FEED);
+        }
+        if (i < sNum || sum) continue;
+        if (!extra) return page;
+        extra--;
+        blank = TRUE;                           /* nur noch leere Blaetter */
+    }
+}
+
+#pragma code_seg()

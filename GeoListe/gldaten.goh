@@ -1,0 +1,379 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   GeoListe 1.1 fuer FreeGEOS
+ *  DATEI:     gldaten.goh  -  Dokumentdatei: Kopfblock, Zeilen,
+ *                             Rueckgaengig, Vorlagen
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DataCode")
+
+/* ---------- Kopfblock der Datei ---------- */
+
+/* sL aus der Datei lesen. Gearbeitet wird immer auf der Kopie; so muss
+ * kein Code einen gesperrten VM-Block ueber einen Dialog festhalten. */
+static void
+LoadHead(void)
+{
+    MemHandle mh;
+    LList    *p = VMLock(sFile, VMGetMapBlock(sFile), &mh);
+
+    sL = *p;
+    VMUnlock(mh);
+    sNum = (word) HugeArrayGetCount(sFile, sL.rows);
+}
+
+/* sL in die Datei schreiben; VMDirty meldet dem Dokument die Aenderung */
+static void
+SaveHead(void)
+{
+    MemHandle mh;
+    LList    *p = VMLock(sFile, VMGetMapBlock(sFile), &mh);
+
+    *p = sL;
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* ---------- Zeilen ---------- */
+
+/* Zeile n nach r kopieren; hinter dem Ende: leere Zeile */
+static void
+GetRow(word n, LRow *r)
+{
+    LRow *p;
+    word  size;
+
+    if (n >= sNum) {
+        memset(r, 0, sizeof(LRow));
+        return;
+    }
+    HugeArrayLock(sFile, sL.rows, n, (void **) &p, &size);
+    *r = *p;
+    HugeArrayUnlock(p);
+}
+
+/* Zeile n durch r ersetzen */
+static void
+PutRow(word n, const LRow *r)
+{
+    HugeArrayReplace(sFile, sL.rows, 1, n, r);
+}
+
+/* Zeile r an der Stelle n einfuegen; FALSE = Liste ist voll */
+static Boolean
+InsertRow(word n, const LRow *r)
+{
+    if (sNum >= MAX_ROWS) return FALSE;
+    if (n >= sNum) HugeArrayAppend(sFile, sL.rows, 1, r);
+    else HugeArrayInsert(sFile, sL.rows, 1, n, r);
+    sNum++;
+    return TRUE;
+}
+
+static void
+RemoveRow(word n)
+{
+    HugeArrayDelete(sFile, sL.rows, 1, n);
+    sNum--;
+}
+
+/* ist die Zeile ganz leer? */
+static Boolean
+RowEmpty(const LRow *r)
+{
+    word c;
+
+    for (c = 0; c < sL.nCols; c++) {
+        if (r->cell[c][0]) return FALSE;
+    }
+    return TRUE;
+}
+
+/* ---------- Spalten suchen ---------- */
+
+/* erste Spalte dieser Art oder NONE */
+static word
+FindType(byte type)
+{
+    word c;
+
+    for (c = 0; c < sL.nCols; c++) {
+        if (sL.col[c].type == type) return c;
+    }
+    return NONE;
+}
+
+/* letzte Datumsspalte: Bei "Seit" und "Zurueck bis" oder "Beginn" und
+ * "Ende" zaehlt fuer die Erinnerung das spaetere Datum */
+static word
+DueCol(void)
+{
+    word c, due = NONE;
+
+    for (c = 0; c < sL.nCols; c++) {
+        if (sL.col[c].type == T_DATE) due = c;
+    }
+    return due;
+}
+
+/* kann man in die Spalte etwas schreiben? */
+static Boolean
+CanEdit(word c)
+{
+    return c < sL.nCols && sL.col[c].type != T_COUNT && sL.col[c].type != T_SIGN;
+}
+
+/* Spalte, in der das Schreiben beginnt: die erste, die man tippt */
+static word
+FirstCol(void)
+{
+    word c;
+
+    for (c = 0; c < sL.nCols; c++) {
+        if (CanEdit(c) && sL.col[c].type != T_CHECK) return c;
+    }
+    return 0;
+}
+
+/* ist die Zeile abgehakt? Es zaehlt das erste Kaestchen, aber nur in
+ * Listen, die Abgehaktes durchstreichen; in einer Anwesenheitsliste heisst
+ * ein Haken etwas anderes. */
+static Boolean
+RowDone(const LRow *r)
+{
+    word c = FindType(T_CHECK);
+
+    return (sL.flags & LF_STRIKE) && c != NONE && r->cell[c][0];
+}
+
+/* ---------- Rueckgaengig ---------- */
+
+/* Sicherung in der Hilfsdatei freigeben */
+static void
+ForgetUndo(void)
+{
+    if (sUndo == U_ALL && sTemp && sUList.rows) {
+        HugeArrayDestroy(sTemp, sUList.rows);
+    }
+    sUList.rows = 0;
+    sUndo = U_NONE;
+}
+
+/* Huge Array in eine andere Datei kopieren */
+static VMBlockHandle
+CopyRows(VMFileHandle from, VMBlockHandle rows, VMFileHandle to)
+{
+    VMChain chain = VMCopyVMChain(from, VMCHAIN_MAKE_FROM_VM_BLOCK(rows), to);
+
+    return VMCHAIN_GET_VM_BLOCK(chain);
+}
+
+/* vor einer Aenderung an der Zeile n merken, was darin steht */
+static void
+RememberRow(word n)
+{
+    ForgetUndo();
+    GetRow(n, &sURow);
+    sUIdx = n;
+    sUndo = U_ROW;
+}
+
+/* vor einer Aenderung, die viele Zeilen betrifft: alles sichern */
+static void
+RememberAll(void)
+{
+    ForgetUndo();
+    if (!sTemp) return;
+    sUList = sL;
+    sUList.rows = CopyRows(sFile, sL.rows, sTemp);
+    sUndo = U_ALL;
+}
+
+/***********************************************************************
+ *              Undo
+ ***********************************************************************
+ * ZWECK:       Letzten Schritt zuruecknehmen.
+ * VORGEHEN:    Dabei entsteht jedes Mal der umgekehrte Schritt: Ein
+ *              zweites "Rueckgaengig" stellt also wieder her.
+ ***********************************************************************/
+static void
+Undo(void)
+{
+    static LRow  r;
+    static LList l;
+    VMBlockHandle old;
+
+    switch (sUndo) {
+    case U_ROW:
+        GetRow(sUIdx, &r);
+        PutRow(sUIdx, &sURow);
+        sURow = r;
+        sRow = sUIdx;
+        break;
+    case U_DEL:
+        InsertRow(sUIdx, &sURow);
+        sRow = sUIdx;
+        sUndo = U_INS;
+        break;
+    case U_INS:
+        GetRow(sUIdx, &sURow);
+        RemoveRow(sUIdx);
+        sRow = sUIdx;
+        sUndo = U_DEL;
+        break;
+    case U_SWAP:
+        GetRow(sUIdx, &r);
+        GetRow(sUIdx + 1, &sURow);
+        PutRow(sUIdx, &sURow);
+        PutRow(sUIdx + 1, &r);
+        sRow = sUIdx;
+        break;
+    case U_ALL:
+        /* beide Fassungen tauschen die Dateien */
+        l = sL;
+        old = sUList.rows;
+        l.rows = CopyRows(sFile, sL.rows, sTemp);
+        HugeArrayDestroy(sFile, sL.rows);
+        sL = sUList;
+        sL.rows = CopyRows(sTemp, old, sFile);
+        HugeArrayDestroy(sTemp, old);
+        sUList = l;
+        sNum = (word) HugeArrayGetCount(sFile, sL.rows);
+        break;
+    }
+}
+
+/* ---------- Vorlagen ---------- */
+
+/* in der Reihenfolge von StrVorlagen */
+static const optr sTempl[] = {
+    @VLeer, @VAnwesend, @VArbeit, @VAusgaben, @VCheck, @VEinkauf, @VErinner,
+    @VEssen, @VGaeste, @VGeburt, @VHaushalt, @VInventar, @VMaterial,
+    @VMitbring, @VPack, @VProjekt, @VTeil, @VTelefon, @VTodo, @VUnter,
+    @VAusleihe, @VWerkzeug, @VZeit
+};
+#define NUM_TEMPL    (sizeof(sTempl) / sizeof(sTempl[0]))
+
+/***********************************************************************
+ *              MakeFromTemplate
+ ***********************************************************************
+ * ZWECK:       Liste aus einer Vorlage zusammenstellen.
+ * PARAMETER:   file  Datei, in der die Zeilen angelegt werden
+ *              n     Nummer der Vorlage
+ *              l     hierhin der Kopfblock; rows ist ein neues Huge Array
+ * VORGEHEN:    Aufbau der Vorlagen siehe glvorl.goh.
+ ***********************************************************************/
+static void
+MakeFromTemplate(VMFileHandle file, word n, LList *l)
+{
+    static const char types[] = "TKNZDUS";      /* Reihenfolge wie T_... */
+    static const char flags[] = "LSDE.QH";      /* Reihenfolge wie LF_... */
+    static char cols[320], one[48], t[32];
+    static LRow r;
+    const char *v = STR(sTempl[n]), *p, *q;
+    word i, start;
+
+    memset(l, 0, sizeof(LList));
+    AddPart(l->title, v, '|', 0, TITLE_LEN);
+    AddPart(l->note, v, '|', 1, NOTE_LEN);
+    t[0] = 0;
+    AddPart(t, v, '|', 2, sizeof(t));
+    p = t;
+    l->color = ReadNum(&p);
+    t[0] = 0;
+    AddPart(t, v, '|', 3, sizeof(t));
+    p = t;
+    l->size = ReadNum(&p);
+    t[0] = 0;
+    AddPart(t, v, '|', 4, sizeof(t));
+    l->flags = LF_ZEBRA;
+    for (p = t; *p; p++) {
+        q = strchr(flags, *p);
+        if (q) l->flags |= 1 << (word) (q - flags);
+    }
+
+    /* Spalten: Name,Art,Breite;Name,Art,Breite ... */
+    cols[0] = 0;
+    AddPart(cols, v, '|', 5, sizeof(cols));
+    for (i = 0; i < MAX_COLS; i++) {
+        one[0] = 0;
+        if (!AddPart(one, cols, ';', i, sizeof(one)) || !one[0]) break;
+        AddPart(l->col[i].name, one, ',', 0, NAME_LEN);
+        t[0] = 0;
+        AddPart(t, one, ',', 1, sizeof(t));
+        q = strchr(types, t[0]);
+        l->col[i].type = q ? (byte) (q - types) : T_TEXT;
+        t[0] = 0;
+        AddPart(t, one, ',', 2, sizeof(t));
+        p = t;
+        l->col[i].width = (byte) ReadNum(&p);
+        if (!l->col[i].width) l->col[i].width = 10;
+    }
+    l->nCols = i;
+
+    /* Startwerte untereinander in die Startspalte */
+    l->rows = HugeArrayCreate(file, sizeof(LRow), 0);
+    t[0] = 0;
+    AddPart(t, v, '|', 6, sizeof(t));
+    p = t;
+    start = ReadNum(&p);
+    for (i = 7; start < MAX_COLS; i++) {
+        memset(&r, 0, sizeof(r));
+        if (!AddPart(r.cell[start], v, '|', i, CELL_LEN)) break;
+        HugeArrayAppend(file, l->rows, 1, &r);
+    }
+}
+
+/***********************************************************************
+ *              InitFile
+ ***********************************************************************
+ * ZWECK:       Neue Dokumentdatei fuellen: Kopfblock und Zeilen der
+ *              ersten Vorlage (leere Liste).
+ * PARAMETER:   file  die neue Datei
+ ***********************************************************************/
+static void
+InitFile(VMFileHandle file)
+{
+    static LList  l;
+    MemHandle     mh;
+    VMBlockHandle vb = VMAlloc(file, sizeof(LList), 0);
+    LList        *p;
+
+    MakeFromTemplate(file, 0, &l);
+    VMSetMapBlock(file, vb);
+    p = VMLock(file, vb, &mh);
+    *p = l;
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* ---------- Summen ---------- */
+
+/***********************************************************************
+ *              Totals
+ ***********************************************************************
+ * ZWECK:       Ueber alle Zeilen zaehlen.
+ * PARAMETER:   sum   hierhin die Summe je Spalte (nur T_VALUE)
+ *              done  hierhin die Zahl der abgehakten Zeilen
+ ***********************************************************************/
+static void
+Totals(sdword *sum, word *done)
+{
+    LRow  *p;
+    word   i, c, size;
+    sdword v;
+
+    memset(sum, 0, MAX_COLS * sizeof(sdword));
+    *done = 0;
+    for (i = 0; i < sNum; i++) {
+        HugeArrayLock(sFile, sL.rows, i, (void **) &p, &size);
+        for (c = 0; c < sL.nCols; c++) {
+            if (sL.col[c].type == T_VALUE && ParseValue(p->cell[c], &v)) sum[c] += v;
+        }
+        if (RowDone(p)) (*done)++;
+        HugeArrayUnlock(p);
+    }
+}
+
+#pragma code_seg()
