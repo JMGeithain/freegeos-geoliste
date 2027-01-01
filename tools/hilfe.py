@@ -13,13 +13,17 @@ Regeln fuer den Text (UTF-8, ein Absatz je Zeile):
 Das erste Thema muss TOC heissen. Verweise auf fehlende Themen meldet das
 Programm. Die Formate entsprechen denen der Hilfen von PC/GEOS.
 
+Die Formatierung entspricht unserer GeoWrite-Ausgabe: Titel 16 pt fett und
+kursiv, Text 12 pt, Inhaltsverzeichnis blau (#0000AA) mit Pfeil, gleiche
+Raender und Abstaende.
+
 Mit Help2Text wird aus der Hilfedatei ein GeoWrite-Dokument, falls man lieber
 dort weiterschreibt.
 
 Aufbau: VM-Datei mit den fuenf Element-Arrays, einem Map-Item und je Thema
 einem DB-Item, siehe Include/helpFile.def, Include/Internal/dbaseInt.def und
 Library/Kernel/VMem/vmemConstant.def."""
-import re, struct, sys
+import base64, re, struct, sys
 
 W = lambda *a: struct.pack('<%dH' % len(a), *a)
 X = bytes.fromhex
@@ -28,10 +32,12 @@ REF = b'\xca\x0e\0'                         # Referenzzaehler, wie GeoWrite ihn 
 SPRUNG = '\t'
 
 
-def zeichen(groesse, schnitt=0, farbe=0):
-    """VisTextCharAttr: Nimbus Sans; Schnitt 0x20 fett, 0x10 kursiv, 1 unterstrichen"""
+def zeichen(groesse, schnitt=0, blau=0):
+    """VisTextCharAttr: Nimbus Sans; Schnitt 0x20 fett, 0x10 kursiv, 1 unterstrichen.
+    Farbe wie in unserer Ausgabe: RGB (Flagge 0x80), blau 0 = schwarz, 0xAA = #0000AA"""
     b = bytearray(X('ffff0012000c0000000000000700646400001900000f00000059000000000000000000'))
-    b[5], b[7], b[8] = groesse, schnitt, farbe
+    b[5], b[7] = groesse, schnitt
+    b[8:12] = X('008000%02x' % blau)
     return REF + bytes(b)
 
 
@@ -47,11 +53,22 @@ def absatz(rahmen, links, rechts, erste, davor, danach):
     return REF + bytes(b)
 
 
-C = [zeichen(5), zeichen(16, 0x30), zeichen(12), zeichen(12, 0x20), zeichen(12, 1, 1)]
-KLEIN, TITEL, NORMAL, FETT, VERWEIS = range(5)
-P = [absatz(0, 0, 0, 0, 0, 0), absatz(1, 72, 72, 72, 0, 16), absatz(0, 144, 72, 144, 32, 32),
-     absatz(0, 360, 216, 216, 0, 24), absatz(0, 432, 216, 216, 16, 8)]
-LEER, KOPF, TEXT, LISTE, INHALT = range(5)
+def absatz_text():
+    """VisTextParaAttr wie der Text in unserer Ausgabe: Raender und erster Absatz
+    9 pt, 7 pt Abstand unten; die uebrigen Felder stehen so in der Vorlage"""
+    b = X('ffff000000000000100048004800480000010000000038000f00000000081008'
+          '1959000000001b0130f2000000000000000002ffff10000000000000000000000000000000')
+    return REF + b
+
+
+C = [zeichen(5), zeichen(10), zeichen(16, 0x30), zeichen(12), zeichen(12, 0x20),
+     zeichen(12, 0, 0xAA), zeichen(12, 0, 0xAA)]
+KLEIN, KLEIN10, TITEL, NORMAL, FETT, TOC, VERWEIS = range(7)
+P = [absatz(0, 0, 0, 0, 0, 0), absatz(1, 72, 72, 72, 0, 16), absatz_text(),
+     absatz(0, 360, 216, 216, 0, 24),        # Listen: Folgezeilen eingerueckt
+     absatz(0, 432, 216, 216, 16, 8),
+     absatz(0, 360, 216, 216, 0, 56)]        # letzte Zeile einer Liste: 7 pt Abstand
+LEER, KOPF, TEXT, LISTE, INHALT, LISTENENDE = range(6)
 
 
 def lies(datei):
@@ -73,7 +90,7 @@ def lies(datei):
             themen[-1][2].append((LISTE, n + SPRUNG + t))
         elif z.startswith('> '):
             t, k = z[2:].rsplit(' -> ', 1)
-            themen[-1][2].append((INHALT, '\u2022%s[%s](%s)' % (SPRUNG, t, k)))
+            themen[-1][2].append((INHALT, ' ' + chr(0x1a) + SPRUNG + '[%s](%s)' % (t, k)))
         else:
             themen[-1][2].append((TEXT, z))
     assert themen[0][0] == 'TOC', 'Das erste Thema muss TOC heissen'
@@ -82,26 +99,32 @@ def lies(datei):
 
 def seite(k, titel, zeilen, typ):
     """ein Thema -> Text und Laeufe (Zeichen, Absatz, Kontext/Verweis)"""
-    text, L = '', ([], [], [])
+    text, L = '', ([], [], [], [])
 
     def dazu(s, c, p, t):
         nonlocal text
         for lauf, wert in zip(L, (c, p, t)):
             if not lauf or lauf[-1][1] != wert:
                 lauf.append((len(text), wert))
+        basis = len(text)
+        for i, ch in enumerate(s):
+            if ch == '\x1a':
+                L[3].append((basis + i, 2))
         text += s
     kontext, ohne = typ(None, k), typ(None, None)
     dazu('\r', KLEIN, LEER, kontext)
     dazu(titel + '\r', TITEL, KOPF, kontext)
-    dazu('\r', KLEIN, LEER, ohne)
+    dazu('\r', KLEIN10, LEER, ohne)
     for i, (p, z) in enumerate(zeilen):
+        if p == LISTE and (i + 1 == len(zeilen) or zeilen[i + 1][0] != LISTE):
+            p = LISTENENDE
         for m in re.finditer(r'\*\*(.+?)\*\*|\[([^]]+)\]\(([^)]+)\)|((?:(?!\*\*|\[[^]]+\]\().)+)', z):
             if m.group(1):
                 dazu(m.group(1), FETT, p, ohne)
             elif m.group(2):
-                dazu(m.group(2), VERWEIS, p, typ(m.group(3), None))
+                dazu(m.group(2), TOC if p == INHALT else VERWEIS, p, typ(m.group(3), None))
             else:
-                dazu(m.group(4), NORMAL, p, ohne)
+                dazu(m.group(4), TOC if p == INHALT else NORMAL, p, ohne)
         if i + 1 < len(zeilen):
             dazu('\r', NORMAL, p, ohne)
     return text.encode('mac_roman') + b'\0', L
@@ -155,11 +178,12 @@ def baue(themen, langname):
 
     # VM-Handles: Eintraege zu 12 Byte ab 0x20; 0x20 ist der Kopf selbst
     MAPB, ALT, GRUPPE, HN, HC, HP, HT, HG = [0x20 + 12 * i for i in range(1, 9)]
+    pfeile = sum(1 for _, _, z in themen for p, _ in z if p == INHALT)
     items = []
     for k, t, z in themen:
-        text, (c, p, y) = seite(k, t, z, typ)
+        text, (c, p, y, g) = seite(k, t, z, typ)
         items.append(W(0xd500, len(text)) + text +
-                     b''.join(W(len(q)) + q for q in (laeufe(c, HC), laeufe(p, HP), laeufe(y, HT), laeufe([], HG))))
+                     b''.join(W(len(q)) + q for q in (laeufe(c, HC), laeufe(p, HP), laeufe(y, HT), laeufe(g, HG))))
     # Map-Item (HelpFileMapBlock), dahinter die Themen, verteilt auf Item-Bloecke
     items.insert(0, W(2, 0, 0) + b'\0' + W(0, HN, HC, HP, HT, HG) + b'\0' * 32)
     packen = [[]]
@@ -171,6 +195,10 @@ def baue(themen, langname):
     # Gruppenblock: Kopf 16 Byte, je Item 4 Byte, je Item-Block 6 Byte
     info0 = 16 + 4 * len(items)
     ibl = [0x20 + 12 * (9 + i) for i in range(len(packen))]
+    if pfeile:
+        GDATA = 0x20 + 12 * (9 + len(packen))
+        GDIR = GDATA + 12
+        assert GDIR <= 0x20 + 12 * 63, 'zu viele Bloecke fuer Hilfe'
     gr, bl, orte = b'', b'', []
     for i, q in enumerate(packen):
         naechster = info0 + 6 * (i + 1) if i + 1 < len(packen) else 0
@@ -191,8 +219,20 @@ def baue(themen, langname):
                (HN, 0, lmem(HN, [feld(N, 0, W(16))])),
                (HC, 0, lmem(HC, [feld(C, 38, b'\0\0')])),
                (HP, 0, lmem(HP, [feld(P, 0, b'\1\0')])),
-               (HT, 0, lmem(HT, [feld(T, 10, b'\3\0')])),
-               (HG, 0, lmem(HG, [feld([], GRAFIK, b'\2\0')]))]
+               (HT, 0, lmem(HT, [feld(T, 10, b'\3\0')]))]
+    if pfeile:
+        elem = bytearray(base64.b64decode(''.join(GFX_ELEM_B64.split())))
+        struct.pack_into('<H', elem, 12 + 2 * 50, pfeile)
+        struct.pack_into('<H', elem, 12 + 2 * 50 + 5, GDIR)
+        gdata = base64.b64decode(''.join(GFX_GSTR_DATA_B64.split()))
+        gdir = bytearray(base64.b64decode(''.join(GFX_GSTR_DIR_B64.split())))
+        for off in (0, 16, 56):
+            gdir[off:off + 2] = struct.pack('<H', GDATA)
+        bloecke.append((HG, 0, lmem(HG, [bytes(elem)])))
+        bloecke.append((GDATA, 0xff04, gdata))
+        bloecke.append((GDIR, 0xff03, bytes(gdir)))
+    else:
+        bloecke.append((HG, 0, lmem(HG, [feld([], GRAFIK, b'\2\0')])))
     for i, q in enumerate(packen):
         bloecke.append((ibl[i], 0xff02, lmem(ibl[i], q, W(ibl[i], info0 + 6 * i))))
 
@@ -227,6 +267,77 @@ def baue(themen, langname):
 DATEIKOPF = X('02000000000000000000000001000000686c70660000686c' + '707600000000000000000000')
 
 GRAFIK = 50                              # Laenge eines VisTextGraphic
+
+GFX_ELEM_B64 = """
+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
+AAAAAAAAAAAAAAAAABQACgA=
+"""
+
+GFX_GSTR_DATA_B64 = """
+AAAYAAABAABABQIAAAAAAAAAAAD4AP//HgAAACIFwQAAAAAACACKAZMBnAGlAaYBrwGwAbkBwAHC
+AcUB0wHYAdkB3gHfAegB6QEGAg8CEAIZAhoCIwIsAjUCNgI/AkACSQJQAlICVQJjAmgCaQJuAm8C
+eAJ5ApYCnwKgAqkCqgKzArwCxQLGAs8C0ALZAvYC/QL/AgIDEAMVAxYDGwMcAyUDJgNDA0wDTQNW
+A1cDdAN9A34DhwOIA5EDmgOjA6QDrQOuA7cD1APbA90D4APhA+oD6wP0A/UD9gP3A/gD+QP6A/sD
+/AP9A/4D/wMABAEEAgQDBAQEBQQGBAcECAQJBAoEDwQUBBUEHgQfBCQEJQQuBC8ENAQ1BD4EPwRE
+BEUETgRPBFQEVQReBF8EZARlBG4EbwR0BHUEfgR/BIQEhQSOBI8ElASVBJ4EnwSkBKUErgSvBLQE
+tQS+BL8E0ATdBOoE6wTsBO0E7gTvBPAE8QTyBPME9AT1BPYE+AT5BPoECAUNBQ4FDwUQBREFEgUT
+BRQFFQUWBRcFGAUZBRoFGwUcBR0FHgUfBQP3//r/CQAGABRR////pf7//xIAsAAAk+gAAGAUAAAA
+AAAAAAAZEgBQrgBtF1oBeIAAAAAZAWIBewAAb4AAAAAZAQAAAAAAAQBwALABABlj+P/7/xkSAAD4
+/wAA+/8YEwAAAQAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAABkAAAIAAAABQAZEgAACAAAAAUAGAP4
+//v/CAAFABQr////n////xIAAAAAAIoAAGAUAAAAAAAAAAAZEgAA1QAAdmAAeIAAAAAZAWIBewAA
+b4AAAAAZAQAAAAAAAQBwALABABlj+f/8/xkSAAD5/wAA/P8YEwAAAQAAAAAAAAAAAAAAAQAAAAAA
+AAAAAAAAAABkAAAHAAAABAAZEgAABwAAAAQAGAP5//z/BwAEABTW/v///f3//xIAAAAAAAAAAGAU
+AAAAAAAAAAAZEgAAKgEAAAMCE8xMAQAAAAAAAAAAAMxMAQAAAAAAAAAAAAAAAAB4gAAAABkBYgF7
+AABvgAAAABkBAAAAAAABAHAAsAEAGWP7//3/GRIFAPv/AwD9/xgTAAABAAAAAAAAAAAAAAABAAAA
+AAAAAAAAAAAAAGQAAAAAAAAAABkSAAAAAAAAAAAYEwAAAQAAAAAAAAAAAAAAAQAAAAAAAAAAAAAA
+AABkAAAFAAAAAwAZEgAABQAAAAMAGAP7//3/BQADABQr////qf///xIAAAAAAIAAAGAUAAAAAAAA
+AAAZEgAA1QAAgFYAEwAAAAAAEAAAAOD//wAAAAAAAAAAAAAAAAAAAAB4gAAAqhkBYgF7AAAZEgAA
+AAAAgAwAYBIAANH/AADK/2BhYGFgYWBhYGFgYWBhYGFgYWBhYGGgAQABAGMAAAAAGRIAAAAAAAAA
+ABhjAAAAABkSAAAAAAAAAAAYYwAAAAAZEgAAAAAAAAAAGGMAAAAAGRIAAAAAAAAAABhjAAAAABkS
+AAAAAAAAAAAYYwAAAAAZEgAAAAAAAAAAGGMAAAAAGRIAAAAAAAAAABhjAAAAABkSAAAAAAAAAAAY
+YwAAAAAZEgAAAAAAAAAAGGMAAAAAGRIAAAAAAAAAABhjAAAAABkSAAAAAAAAAAAYMgQATwAEAE8A
+LwAEAC8ABAAzLwAEAFoATwBaAE8AM1oATwAEAE8ABABPABoaGhoaGhoaGhoaoUkAYRpvgAAAAFkB
+AAAAAAABAHAAsAEAGmEaGhoaGmEaGhoaYRoaGhphAAAA
+"""
+
+GFX_GSTR_DIR_B64 = """
+vAAcAAABAAA8AAIAAAAAALwAHAAAAPgAAACaASIAAAAaAAIACAAAAAgA/////wAAAADAAAAAQAW8
+AEoFRAAAAA==
+"""
 
 if __name__ == '__main__':
     themen = lies(sys.argv[1])

@@ -12,12 +12,13 @@ GeoListe erstellt Listen für alle Gelegenheiten: zum Abhaken am Bildschirm oder
 > Kopieren, Einfügen, CSV -> Austausch
 > Tasten -> Tasten
 > Fragen und Antworten -> Fragen
+> Dokumente öffnen und speichern -> dbDCBig
 
 # Erste Schritte | Schnell zur ersten Liste
 1. Klicken Sie auf **Neu**. Es erscheint die Auswahl der Vorlagen.
-2. Wählen Sie zum Beispiel **Einkaufsliste** und klicken Sie auf **OK**.
+2. Wählen Sie zum Beispiel** Einkaufsliste** und klicken Sie auf** OK**.
 3. Tippen Sie den ersten Artikel. Der Tabulator springt ins nächste Feld, die Eingabetaste in die nächste Zeile.
-4. Speichern Sie die Liste im Menü **Datei** oder drucken Sie sie mit **Drucken**.
+4. Speichern Sie die Liste im Menü** Datei** oder drucken Sie sie mit** Drucken**.
 Weiter: [Schreiben und abhaken](Schreiben), [Vorlagen](Vorlagen)
 
 # Vorlagen | Vorlagen
@@ -26,8 +27,8 @@ Jede neue Liste beginnt mit einer Vorlage. Sie bringt passende Spalten, eine Far
 * **Zum Ausfüllen auf Papier:** Unterschriftenliste, Teilnehmerliste, Anwesenheitsliste, Mitbringliste, Arbeitsplan
 * **Zum Planen:** Zeitplan, Haushaltsplan, Essensplan, Erinnerungen
 * **Zum Nachschlagen:** Werkzeugliste, Werkzeugausleihe, Inventarliste, Telefonliste, Geburtstage, Gästeliste, Ausgaben
-**Andere Vorlage:** Im Menü **Liste** wählen Sie **Vorlage wählen**. Sie ersetzt Spalten und Zeilen; mit **Rückgängig** kommt die alte Liste zurück.
-**Eigene Vorlage:** Richten Sie eine Liste ein, wie Sie sie öfter brauchen, und speichern Sie sie im Menü **Datei** als Vorlage. Sie finden sie später mit dem Knopf **Vorlage** im Fenster **Neu/Öffnen**.
+**Andere Vorlage:** Im Menü** Liste** wählen Sie** Vorlage wählen**. Sie ersetzt Spalten und Zeilen; mit** Rückgängig** kommt die alte Liste zurück.
+**Eigene Vorlage:** Richten Sie eine Liste ein, wie Sie sie öfter brauchen, und speichern Sie sie im Menü** Datei** als Vorlage. Sie finden sie später mit dem Knopf** Vorlage** im Fenster** Neu/Öffnen**.
 Siehe auch: [Spalten](Spalten), [Liste einrichten](Einrichten)
 
 # Schreiben | Schreiben und abhaken
@@ -36,7 +37,7 @@ Wählen Sie ein Feld mit der Maus oder den Pfeiltasten und tippen Sie los. Der n
 * **Tabulator:** fertig, weiter im nächsten Feld
 * **Esc:** Eingabe verwerfen
 Neue Zeilen entstehen von selbst, wenn Sie in die letzte, graue Zeile schreiben. Lange Texte bricht GeoListe um, die Zeile wird höher.
-**Abhaken:** Klicken Sie auf das Kästchen oder drücken Sie die Leertaste. Im Menü **Liste** entfernt **Alle Haken entfernen** die Haken, zum Beispiel vor dem nächsten Einkauf.
+**Abhaken:** Klicken Sie auf das Kästchen oder drücken Sie die Leertaste. Im Menü** Liste** entfernt** Alle Haken entfernen** die Haken, zum Beispiel vor dem nächsten Einkauf.
 **Kurz getippt:**
 * 5.1. ergänzt das laufende Jahr
 * h, m und ü bedeuten in einer Datumsspalte heute, morgen und übermorgen
@@ -45,17 +46,17 @@ Neue Zeilen entstehen von selbst, wenn Sie in die letzte, graue Zeile schreiben.
 
 # Zeilen | Zeilen ordnen und sortieren
 * **Neue Zeile** fügt über der gewählten Zeile eine leere ein.
-* **Hoch** und **Runter** verschieben die gewählte Zeile.
+* **Hoch** und** Runter** verschieben die gewählte Zeile.
 * **Löschen** entfernt sie.
-* **Verdoppeln** steht im Menü **Zeile**.
-**Sortieren:** Klicken Sie auf den Kopf einer Spalte und dann auf **Sortieren**. Datum, Uhrzeit und Zahl werden nach ihrem Wert sortiert, leere Felder kommen ans Ende. Absteigend geht es im Menü **Liste**.
+* **Verdoppeln** steht im Menü** Zeile**.
+**Sortieren:** Klicken Sie auf den Kopf einer Spalte und dann auf** Sortieren**. Datum, Uhrzeit und Zahl werden nach ihrem Wert sortiert, leere Felder kommen ans Ende. Absteigend geht es im Menü** Liste**.
 **Rückgängig** (Strg+Z) nimmt den letzten Schritt zurück, noch einmal gedrückt stellt es ihn wieder her.
 **Suchen:** Strg+F findet einen Text in der ganzen Liste, Strg+G sucht weiter.
 
 # Reihe | Reihe ausfüllen
 Setzt ein Feld nach unten fort, zum Beispiel für einen Zeitplan.
 1. Schreiben Sie den ersten Wert und wählen Sie dieses Feld.
-2. Drücken Sie Strg+R oder wählen Sie im Menü **Zeile** den Punkt **Reihe ausfüllen**.
+2. Drücken Sie Strg+R oder wählen Sie im Menü** Zeile** den Punkt** Reihe ausfüllen**.
 3. Geben Sie an, wie viele Felder folgen sollen und wie groß der Schritt ist.
 * **Uhrzeit:** Schritt in Minuten, 60 ergibt 9:00, 10:00, 11:00
 * **Datum:** Schritt in Tagen, 7 ergibt jede Woche
@@ -63,18 +64,18 @@ Setzt ein Feld nach unten fort, zum Beispiel für einen Zeitplan.
 * **Text:** Wochentage wie Montag oder Mo gehen weiter, ebenso eine Zahl am Ende wie bei Gruppe 1. Anderer Text wird wiederholt.
 
 # Spalten | Spalten
-Das Fenster öffnen Sie mit **Spalten** oder mit einem Doppelklick auf einen Spaltenkopf. Links wählen Sie die Spalte, rechts ändern Sie Name, Art und Breite. Eine Liste hat bis zu zehn Spalten.
+Das Fenster öffnen Sie mit** Spalten** oder mit einem Doppelklick auf einen Spaltenkopf. Links wählen Sie die Spalte, rechts ändern Sie Name, Art und Breite. Eine Liste hat bis zu zehn Spalten.
 * **Text:** beliebiger Text bis 55 Zeichen
 * **Kästchen zum Abhaken**
 * **Laufende Nummer:** zählt von selbst
 * **Zahl oder Preis:** steht rechtsbündig und lässt sich zusammenzählen
-* **Datum** und **Uhrzeit:** auch für [Erinnerungen](Erinnerungen)
+* **Datum** und** Uhrzeit:** auch für [Erinnerungen](Erinnerungen)
 * **Zum Ausfüllen:** bleibt leer, zum Beispiel für die Unterschrift
 **Breite mit der Maus:** Ziehen Sie den Rand zwischen zwei Spaltenköpfen.
 Änderungen gelten sofort. Strg+Z nimmt die letzte zurück.
 
 # Einrichten | Liste einrichten
-* **Überschrift** und **Zusatz darunter** stehen oben auf dem Blatt.
+* **Überschrift** und** Zusatz darunter** stehen oben auf dem Blatt.
 * **Farbe** gilt am Bildschirm und beim farbigen Druck.
 * **Zeilenhöhe:** „zum Ausfüllen“ lässt Platz für Handschrift.
 * **Blatt A4:** hoch oder quer
@@ -84,26 +85,26 @@ Das Fenster öffnen Sie mit **Spalten** oder mit einem Doppelklick auf einen Spa
 * **An fällige Termine erinnern:** siehe [Erinnerungen](Erinnerungen)
 
 # Erinnerungen | Erinnerungen
-Ist **An fällige Termine erinnern** eingeschaltet, zeigt GeoListe Überfälliges in roter Schrift und Heutiges auf gelbem Grund.
+Ist** An fällige Termine erinnern** eingeschaltet, zeigt GeoListe Überfälliges in roter Schrift und Heutiges auf gelbem Grund.
 * Beim Öffnen der Liste erscheint eine Übersicht.
 * Hat die Liste eine Spalte mit Uhrzeit, meldet sich das Programm zu dieser Zeit. Hat sie Kästchen, können Sie den Eintrag gleich abhaken.
-* **Fälliges zeigen** im Menü **Liste** bringt die Übersicht jederzeit.
+* **Fälliges zeigen** im Menü** Liste** bringt die Übersicht jederzeit.
 **Wichtig:** Erinnert wird nur, solange GeoListe läuft und die Liste geöffnet ist.
 Gibt es mehrere Datumsspalten, zählt die letzte, also „Zurück bis“ und nicht „Seit“.
 
 # Drucken | Drucken
-Klicken Sie auf **Drucken**. Überschrift und Spaltenköpfe stehen auf jedem Blatt.
+Klicken Sie auf** Drucken**. Überschrift und Spaltenköpfe stehen auf jedem Blatt.
 * **Farbig:** ausgeschaltet wird schwarz auf weiß gedruckt
 * **Abgehaktes weglassen:** druckt nur, was noch offen ist
 * **Zusätzliche leere Blätter:** zum Beispiel für eine lange Unterschriftenliste; die laufende Nummer zählt weiter
-**Papier:** Stellen Sie im Druckfenster unter **Optionen** DIN A4 ein und speichern Sie die Optionen. Sonst meldet GEOS, dass das Dokument nicht auf das Papier passt.
+**Papier:** Stellen Sie im Druckfenster unter** Optionen** DIN A4 ein und speichern Sie die Optionen. Sonst meldet GEOS, dass das Dokument nicht auf das Papier passt.
 Hoch oder quer bestimmen Sie unter [Liste einrichten](Einrichten).
 
 # Austausch | Kopieren, Einfügen, CSV
-**Kopieren** und **Einfügen** im Menü **Bearbeiten** gelten für das gewählte Feld.
+**Kopieren** und** Einfügen** im Menü** Bearbeiten** gelten für das gewählte Feld.
 **Ganze Liste kopieren** legt alle Zeilen in die Zwischenablage, zum Einfügen in GeoWrite oder GeoCalc.
 **Aus anderen Programmen:** Kopieren Sie dort mehrere Zeilen und fügen Sie sie hier ein. Jeder Absatz wird eine Zeile, jeder Tabulator springt in die nächste Spalte.
-**CSV-Datei:** Im Menü **Datei** schreibt **Als CSV-Datei ausgeben** die Liste in den Ordner DOCUMENT. Tabellenprogramme unter Windows können sie öffnen. Der Dateiname entsteht aus der Überschrift.
+**CSV-Datei:** Im Menü** Datei** schreibt** Als CSV-Datei ausgeben** die Liste in den Ordner DOCUMENT. Tabellenprogramme unter Windows können sie öffnen. Der Dateiname entsteht aus der Überschrift.
 
 # Tasten | Tasten
 * Eingabetaste oder F2: Feld bearbeiten
@@ -130,3 +131,96 @@ Laufende Nummern und Spalten der Art „Zum Ausfüllen“ haben keinen Text. Die
 Die Liste muss geöffnet sein, eine Datumsspalte haben und unter [Liste einrichten](Einrichten) zum Erinnern eingeschaltet sein. Abgehaktes meldet sich nicht.
 **Wie lang kann eine Liste werden?**
 Bis zu 500 Zeilen.
+
+# dbDCBig | Neu oder Öffnen
+Dieses Fenster erscheint beim Start und immer, wenn kein Dokument offen ist.
+* **Neu:** beginnt ein leeres Dokument. Einen Namen bekommt es beim ersten Speichern.
+* **Vorlage:** beginnt ein neues Dokument mit dem Inhalt einer Vorlage, siehe [Vorlage verwenden](dbDCTemp).
+* **Öffnen:** holt ein gespeichertes Dokument, siehe [Dokument öffnen](dbDCOpen).
+Je nach Programm und Einstellung fehlt der eine oder andere Knopf.
+Im Menü **Datei** finden Sie später:
+* [Speichern unter](dbDCSaveAs)
+* [Drucken](dbPrint)
+Unter **Datei**, **Sonstiges** stehen:
+* [Kopieren nach](dbDCCopy) und [Verschieben nach](dbDCMove)
+* [Umbenennen](dbDCRen)
+* [Als Vorlage speichern](dbDCSaveAT)
+* [Dokument-Notizen](dbDCNote), [Dokument-Passwort](dbDCSetPass) und [Dokument-Typ](dbDCType)
+Notizen, Passwort, Typ und Umbenennen sind erst wählbar, wenn das Dokument gespeichert ist.
+Zurück: [Inhalt](TOC)
+
+# dbDCNew | Neues Dokument benennen
+Geben Sie einen Namen für das neue Dokument ein und bestätigen Sie. Unter diesem Namen finden Sie es später bei **Öffnen** wieder.
+Der Name darf bis zu 32 Zeichen lang sein. Gibt es ihn im selben Ordner schon, wählen Sie einen anderen.
+Siehe auch: [Neu oder Öffnen](dbDCBig)
+
+# dbDCOpen | Dokument öffnen
+1. Wählen Sie in der Liste das Dokument. Ein Doppelklick auf einen Ordner zeigt dessen Inhalt.
+2. Klicken Sie auf **Öffnen** oder klicken Sie das Dokument doppelt an.
+Die Liste zeigt nur Dokumente, die zu diesem Programm gehören. Fehlt eines, liegt es vermutlich in einem anderen Ordner oder auf einem anderen Laufwerk.
+Lässt sich wählen, ob das Dokument **zum Bearbeiten** geöffnet wird, können Sie es ohne diese Einstellung nur ansehen.
+Ist das Dokument geschützt, fragt GEOS nach dem [Passwort](dbDCGetPass).
+
+# dbDCTemp | Vorlage verwenden
+Wählen Sie eine Vorlage aus der Liste. GEOS öffnet eine Kopie davon als neues Dokument ohne Namen. Die Vorlage selbst bleibt unverändert, Sie können sie beliebig oft verwenden.
+Ist die Liste leer, gibt es noch keine Vorlage. So legen Sie eine an: [Als Vorlage speichern](dbDCSaveAT)
+
+# dbDCSaveAs | Speichern unter
+1. Öffnen Sie in der Liste den Ordner, in dem das Dokument liegen soll. Vorgabe ist der Ordner DOCUMENT.
+2. Geben Sie bei **Neuer Name** den Namen ein, bis zu 32 Zeichen.
+3. Klicken Sie auf **Speichern**.
+War das Dokument schon gespeichert, bleibt die alte Fassung unter ihrem Namen erhalten. Sie arbeiten danach in der neuen weiter.
+Gibt es den Namen schon, fragt GEOS nach, bevor das vorhandene Dokument ersetzt wird.
+
+# dbDCSaveAT | Als Vorlage speichern
+Speichert das Dokument als Vorlage für neue Dokumente. Geben Sie einen Namen ein und klicken Sie auf **Speichern**.
+Lassen Sie den vorgeschlagenen Ordner stehen. Nur dann erscheint die Vorlage später in der Liste.
+Weiter: [Vorlage verwenden](dbDCTemp)
+
+# dbDCCopy | Dokument kopieren
+Legt eine Kopie des Dokuments in einem anderen Ordner oder auf einem anderen Laufwerk an, zum Beispiel als Sicherung.
+1. Öffnen Sie in der Liste den Zielordner.
+2. Ändern Sie, wenn Sie möchten, den Namen der Kopie.
+3. Bestätigen Sie mit dem Knopf zum Kopieren.
+Sie arbeiten danach im ursprünglichen Dokument weiter.
+
+# dbDCMove | Dokument verschieben
+Verschiebt das Dokument in einen anderen Ordner oder auf ein anderes Laufwerk. Am alten Platz ist es danach nicht mehr.
+1. Öffnen Sie in der Liste den Zielordner.
+2. Ändern Sie, wenn Sie möchten, den Namen.
+3. Bestätigen Sie mit dem Knopf zum Verschieben.
+
+# dbDCRen | Dokument umbenennen
+Geben Sie den neuen Namen ein, bis zu 32 Zeichen, und bestätigen Sie. Inhalt und Ordner bleiben gleich.
+
+# dbDCNote | Dokument-Notizen
+Hier schreiben Sie eine kurze Bemerkung zum Dokument, zum Beispiel Zweck oder Stand der Arbeit. Sie gehört zur Datei, steht aber nicht im Dokument und wird nicht gedruckt.
+Beim Verwenden einer Vorlage zeigt GEOS die Notizen an. So lassen sich Vorlagen leichter unterscheiden.
+
+# dbDCType | Dokument-Typ
+Legt fest, wie sich das Dokument öffnen lässt:
+* **Normal:** lässt sich öffnen und ändern. Das ist fast immer richtig.
+* **Nur-Lesen:** lässt sich ansehen, aber nicht ändern.
+* **Vorlage:** Beim Öffnen entsteht jedes Mal ein neues Dokument mit diesem Inhalt.
+* **Nur-Lesen-Vorlage:** eine Vorlage, die sich nicht ändern lässt
+* **Allgemein:** nur in einem Netzwerk von Bedeutung
+Bestätigen Sie mit **Typ ändern**.
+
+# dbDCSetPass | Dokument-Passwort setzen
+Geben Sie ein Passwort ein und klicken Sie auf **Passwort ändern**. GEOS fragt es künftig bei jedem Öffnen ab.
+**Wichtig:** Merken Sie sich das Passwort gut. Ohne Passwort lässt sich das Dokument nicht mehr öffnen.
+Der Schutz hält neugierige Blicke ab, verschlüsselt das Dokument aber nicht sicher.
+
+# dbDCGetPass | Passwort eingeben
+Dieses Dokument ist mit einem Passwort geschützt. Geben Sie es ein und bestätigen Sie.
+Mit **Abbrechen** bleibt das Dokument geschlossen. Ist das Passwort vergessen, hilft nur eine ungeschützte Kopie.
+Siehe auch: [Dokument-Passwort setzen](dbDCSetPass)
+
+# dbPrint | Druckfenster
+* **Drucker:** Öffnen Sie die Liste, um einen anderen Drucker zu wählen.
+* **Optionen:** Papiersorte, Papierzufuhr und weitere Einstellungen des Druckers
+* **Druck-Qualität:** hoch für das fertige Blatt, niedrig für einen schnellen Probedruck
+* **Kopien:** wie oft jede Seite gedruckt wird
+Darunter stehen oft eigene Einstellungen des Programms.
+Meldet GEOS, dass das Dokument nicht auf das Papier passt, stimmt meist die Papiersorte unter **Optionen** nicht.
+Einen Drucker richten Sie in den Voreinstellungen von GEOS ein.
